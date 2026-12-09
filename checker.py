@@ -1,6 +1,9 @@
+import os
 import time
 
 import httpx
+import psycopg
+from dotenv import load_dotenv
 
 SITES = [
     "https://www.gov.br",
@@ -39,6 +42,29 @@ def check(url):
         }
 
 
+def save(results):
+    conninfo = psycopg.conninfo.make_conninfo(
+        host=os.environ["POSTGRES_HOST"],
+        port=os.environ["POSTGRES_PORT"],
+        user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"],
+        dbname=os.environ["POSTGRES_DB"],
+    )
+    # One transaction: either every result of this run is saved, or none.
+    with psycopg.connect(conninfo) as conn:
+        conn.cursor().executemany(
+            """
+            INSERT INTO checks (url, ok, status_code, response_ms, error)
+            VALUES (%(url)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s)
+            """,
+            results,
+        )
+
+
 if __name__ == "__main__":
-    for url in SITES:
-        print(check(url))
+    load_dotenv()
+    results = [check(url) for url in SITES]
+    for r in results:
+        print(r)
+    save(results)
+    print(f"Saved {len(results)} results.")
