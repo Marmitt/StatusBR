@@ -6,6 +6,7 @@ services:
     build:
       context: ./deploy
       dockerfile: caddy.Dockerfile
+      provenance: false # stable image ids: see docker-compose.yml
     image: statusbr-caddy:latest
     restart: unless-stopped
     logging:

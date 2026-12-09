@@ -1,3 +1,7 @@
+# Images are built with provenance: false. Docker otherwise attaches a build
+# record with a timestamp, so every rebuild gets a new image id and Compose
+# restarts every container, the database included, on every deploy. The record
+# only matters for images published to a registry; these never leave the server.
 name: statusbr
 
 # Without a limit, Docker's default json-file logs grow until the disk is full.
@@ -16,6 +20,7 @@ services:
     pids_limit: 200
     build:
       context: ./db
+      provenance: false # see the note at the top of this file
     image: statusbr-db:latest
     restart: unless-stopped
     environment:
@@ -47,7 +52,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-    build: .
+    build:
+      context: .
+      provenance: false
     restart: unless-stopped
     depends_on:
       db:
@@ -71,7 +78,9 @@ services:
     mem_limit: 256m
     cpus: 0.5
     pids_limit: 100
-    build: .
+    build:
+      context: .
+      provenance: false
     command: ["python", "checker.py", "--loop"]
     restart: unless-stopped
     depends_on:
