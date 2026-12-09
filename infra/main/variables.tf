@@ -27,6 +27,12 @@ variable "repo_url" {
   default = "https://github.com/Marmitt/StatusBR.git"
 }
 
+variable "github_repo" {
+  type        = string
+  description = "owner/name of the repo allowed to deploy through OIDC"
+  default     = "Marmitt/StatusBR"
+}
+
 variable "vpc_cidr" {
   type    = string
   default = "10.20.0.0/16"
