@@ -1,6 +1,6 @@
 output "url" {
-  description = "Public address (free sslip.io name that points to the server's IP)"
-  value       = "https://${replace(aws_instance.server.public_ip, ".", "-")}.sslip.io"
+  description = "Public address (free sslip.io name that points to the fixed IP)"
+  value       = "https://${local.site_host}"
 }
 
 output "instance_id" {

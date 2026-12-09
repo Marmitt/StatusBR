@@ -91,8 +91,9 @@ resource "aws_instance" "server" {
   }
 
   user_data = templatefile("${path.module}/user_data.sh.tftpl", {
-    region   = var.region
-    repo_url = var.repo_url
+    region    = var.region
+    repo_url  = var.repo_url
+    site_host = local.site_host
   })
 
   tags = { Name = "statusbr" }
@@ -104,4 +105,25 @@ resource "aws_instance" "server" {
   }
 
   depends_on = [aws_ssm_parameter.db]
+}
+
+# ---------- fixed public address ----------
+# Same price as an automatic public IP ($0.005/hour), but it survives a
+# stop/start (e.g. changing the instance type), so the site's address and its
+# HTTPS certificate stay the same. The automatic IP the server gets at launch
+# is released when this one is attached.
+resource "aws_eip" "server" {
+  domain     = "vpc"
+  tags       = { Name = "statusbr" }
+  depends_on = [aws_internet_gateway.main]
+}
+
+resource "aws_eip_association" "server" {
+  instance_id   = aws_instance.server.id
+  allocation_id = aws_eip.server.id
+}
+
+locals {
+  # sslip.io turns 1-2-3-4.sslip.io into 1.2.3.4: a free name for the certificate.
+  site_host = "${replace(aws_eip.server.public_ip, ".", "-")}.sslip.io"
 }

@@ -23,22 +23,33 @@ fi
 cd /opt/statusbr
 
 # Secrets from Parameter Store into a root-only .env.
+# Fetched into variables first: a failure inside a heredoc would NOT stop the
+# script (set -e ignores it) and would silently write empty passwords.
+# Tracing off first: with set -x every assignment, password included, would be
+# printed into the boot log and the EC2 console output.
+set +x
 param() { aws ssm get-parameter --region ${region} --with-decryption --name "/statusbr/db/$1-password" --query Parameter.Value --output text; }
-TOKEN=$(curl -sS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
-PUBLIC_IP=$(curl -sS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+POSTGRES_PASSWORD=$(retry param postgres)
+CHECKER_PASSWORD=$(retry param checker)
+WEB_PASSWORD=$(retry param web)
+for v in "$POSTGRES_PASSWORD" "$CHECKER_PASSWORD" "$WEB_PASSWORD"; do
+  [ -n "$v" ] || { echo "empty password from Parameter Store, stopping" >&2; exit 1; }
+done
 umask 077
 cat > .env <<ENV
 POSTGRES_USER=statusbr
-POSTGRES_PASSWORD=$(param postgres)
+POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 POSTGRES_DB=statusbr
 POSTGRES_HOST=localhost
 POSTGRES_PORT=5433
 CHECKER_USER=checker
-CHECKER_PASSWORD=$(param checker)
+CHECKER_PASSWORD=$CHECKER_PASSWORD
 WEB_USER=web
-WEB_PASSWORD=$(param web)
-SITE_HOST=$${PUBLIC_IP//./-}.sslip.io
+WEB_PASSWORD=$WEB_PASSWORD
+SITE_HOST=${site_host}
 ENV
+unset POSTGRES_PASSWORD CHECKER_PASSWORD WEB_PASSWORD
+set -x
 
 retry docker compose -f docker-compose.yml -f docker-compose.prod.yml build --pull
 retry docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
