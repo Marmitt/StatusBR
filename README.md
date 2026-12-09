@@ -26,45 +26,27 @@ up, slow or down, with their history.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    visitor(["Visitor"])
-    actions["GitHub Actions<br/>lint · test · scan"]
+![StatusBR on AWS: visitors reach Caddy on one EC2 server through the internet gateway; the checker calls five government services; GitHub Actions deploys through an OIDC role and Systems Manager; nightly backups go to S3; CloudWatch alarms email through SNS](docs/img/architecture.svg)
 
-    subgraph aws["AWS sa-east-1 (São Paulo)"]
-        ssm["Systems Manager"]
-        subgraph ec2["EC2 · Docker Compose · no SSH"]
-            caddy["Caddy<br/>HTTPS"]
-            web["web<br/>FastAPI"]
-            checker["checker<br/>every 5 min"]
-            db[("Postgres")]
-            timers["systemd timers"]
-        end
-        s3[("S3<br/>backups")]
-        cw["CloudWatch<br/>alarms"]
-    end
+1. **Visitors** reach the page over HTTPS through the internet gateway. Caddy
+   holds the certificate. The web app reads the database with a read-only
+   user and caches the page for 30 seconds.
+2. **Checks:** every 5 minutes (never more often, to be polite) the checker
+   asks each government service and saves one row per check, with an
+   insert-only user.
+3. **Deploys:** a push to `main` that passes lint, tests and scans gets a
+   15-minute AWS role through OIDC. Systems Manager deploys that exact commit,
+   and the server rolls back by itself if the new containers are unhealthy.
+   Passwords come from Parameter Store at boot. There is no SSH.
+4. **Backups:** every night, `pg_dump` goes to an S3 bucket that the server
+   can add to but not read or delete.
+5. **Alarms:** every 5 minutes the server sends four health numbers to
+   CloudWatch, and an alarm emails through SNS. A server that stops reporting
+   counts as down.
 
-    gov["5 government<br/>services"]
-    inbox(["My inbox"])
-
-    visitor -->|HTTPS| caddy --> web -->|read| db
-    checker -->|insert| db
-    checker -->|HTTPS| gov
-    actions -->|OIDC| ssm -->|deploy| ec2
-    timers -->|nightly| s3
-    timers -->|5 min| cw -->|"email (SNS)"| inbox
-```
-
-- **Checks:** the checker asks each site once every 5 minutes (never more
-  often, to be polite) and writes one row per check. It can only insert.
-- **Page:** FastAPI reads the rows (read-only user), works out uptime,
-  outages and gaps in SQL, and caches the result for 30 seconds. Caddy adds
-  HTTPS.
-- **Deploys:** a push to `main` is linted, tested and scanned. If it passes,
-  GitHub gets 15-minute AWS credentials through OIDC and asks Systems Manager
-  to deploy that exact commit. The server rolls back by itself if the new
-  containers are unhealthy.
-- **Everything in AWS is Terraform**, with the state in S3.
+Everything in AWS is Terraform, with the state in S3. The diagram is drawn by
+[docs/architecture/build.py](docs/architecture/build.py) with the official
+AWS Architecture Icons.
 
 ## How it is built
 
@@ -180,7 +162,7 @@ deploy/                     Caddy, plus host scripts and systemd timers (backup,
 infra/bootstrap/            Terraform state bucket and free account guardrails
 infra/main/                 network, server, IAM, secrets, deploys, backups, alarms
 .github/                    CI/CD workflow and Dependabot
-docs/                       runbook, decisions, postmortems
+docs/                       runbook, decisions, postmortems, the architecture diagram
 ```
 
 ## Next
