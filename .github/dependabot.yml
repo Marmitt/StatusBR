@@ -1,0 +1,21 @@
+# Dependabot opens a pull request when a pinned dependency has a new version.
+# Our versions are pinned exactly (reproducible builds), so without this they
+# would quietly go stale and collect known vulnerabilities.
+#
+# Docker base images are not listed: they use moving tags (python:3.12-slim,
+# postgres:17-alpine, caddy:2-alpine) and every deploy rebuilds with --pull,
+# so they pick up patches on their own. Major upgrades stay a manual decision.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: terraform
+    directories: [/infra/main, /infra/bootstrap]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
