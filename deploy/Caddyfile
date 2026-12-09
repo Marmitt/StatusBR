@@ -1,0 +1,11 @@
+{$SITE_HOST} {
+	encode gzip
+	reverse_proxy web:8000
+
+	header {
+		# Browsers must use HTTPS for this site from now on.
+		Strict-Transport-Security "max-age=31536000"
+		# Do not advertise the server software.
+		-Server
+	}
+}

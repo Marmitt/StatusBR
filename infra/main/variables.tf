@@ -1,0 +1,25 @@
+variable "region" {
+  type    = string
+  default = "sa-east-1" # checks come from Brazil, like real users
+}
+
+variable "instance_type" {
+  type = string
+  # t4g.small is on a free trial until 31 Dec 2026. Switch to t4g.micro before then.
+  default = "t4g.small"
+}
+
+variable "root_volume_gb" {
+  type    = number
+  default = 12 # OS + Docker + months of checks; $0.152 per GB-month
+}
+
+variable "repo_url" {
+  type    = string
+  default = "https://github.com/Marmitt/StatusBR.git"
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.20.0.0/16"
+}

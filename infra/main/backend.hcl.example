@@ -1,0 +1,2 @@
+# Copy to backend.hcl and use the bucket name printed by infra/bootstrap.
+bucket = "statusbr-tfstate-xxxxxxxx"

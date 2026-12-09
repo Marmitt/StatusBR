@@ -6,3 +6,12 @@ notes/
 CLAUDE.md
 .DS_Store
 backups/
+
+# Terraform: state can contain secrets, never commit it
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.tfvars
+infra/main/backend.hcl

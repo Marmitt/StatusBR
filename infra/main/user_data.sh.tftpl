@@ -1,0 +1,43 @@
+#!/bin/bash
+# Runs once, as root, on the server's first boot. Log: /var/log/cloud-init-output.log
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+retry() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 10; done; return 1; }
+
+# 1 GB swap: a safety net so a memory spike slows the server instead of killing it.
+if [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+retry apt-get update
+retry apt-get install -y docker.io docker-compose-v2 git unattended-upgrades
+retry snap install aws-cli --classic
+systemctl enable --now docker
+
+# Code: public repo, read-only clone.
+if [ ! -d /opt/statusbr ]; then
+  retry git clone --depth 1 ${repo_url} /opt/statusbr
+fi
+cd /opt/statusbr
+
+# Secrets from Parameter Store into a root-only .env.
+param() { aws ssm get-parameter --region ${region} --with-decryption --name "/statusbr/db/$1-password" --query Parameter.Value --output text; }
+TOKEN=$(curl -sS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+PUBLIC_IP=$(curl -sS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+umask 077
+cat > .env <<ENV
+POSTGRES_USER=statusbr
+POSTGRES_PASSWORD=$(param postgres)
+POSTGRES_DB=statusbr
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5433
+CHECKER_USER=checker
+CHECKER_PASSWORD=$(param checker)
+WEB_USER=web
+WEB_PASSWORD=$(param web)
+SITE_HOST=$${PUBLIC_IP//./-}.sslip.io
+ENV
+
+retry docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
