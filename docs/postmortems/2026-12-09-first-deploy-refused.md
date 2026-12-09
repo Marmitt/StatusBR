@@ -1,12 +1,10 @@
 # Postmortem: AWS refused the first automatic deploy
 
-| | |
-|---|---|
-| Date | 9 Dec 2026 |
-| Duration | 4 min 41 s, from the first refused login to the successful deploy |
-| Impact | None for visitors. One release waited 5 minutes. |
-| Severity | Low: the pipeline was blocked, the site was not |
-| Status | Resolved, actions done |
+- **Date:** 9 Dec 2026
+- **Duration:** 4 min 41 s, from the first refused login to the successful deploy
+- **Impact:** none for visitors; one release waited 5 minutes
+- **Severity:** low: the pipeline was blocked, the site was not
+- **Status:** resolved, all actions done
 
 Blameless format: it describes what the system and the process allowed, not
 who to blame. Times are UTC (Brasília is UTC−3).
