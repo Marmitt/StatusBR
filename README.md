@@ -27,36 +27,32 @@ up, slow or down, with their history.
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     visitor(["Visitor"])
-    me(["Me"])
-    inbox(["My inbox"])
-    gov["5 government<br/>services"]
-
-    subgraph github["GitHub"]
-        actions["Actions<br/>lint · test · scan"]
-    end
+    actions["GitHub Actions<br/>lint · test · scan"]
 
     subgraph aws["AWS sa-east-1 (São Paulo)"]
-        ssm["Systems Manager<br/>deploy command"]
-        subgraph ec2["EC2 t4g.small · Docker Compose · ports 80/443 only, no SSH"]
+        ssm["Systems Manager"]
+        subgraph ec2["EC2 · Docker Compose · no SSH"]
             caddy["Caddy<br/>HTTPS"]
             web["web<br/>FastAPI"]
             checker["checker<br/>every 5 min"]
-            db[("Postgres 17")]
+            db[("Postgres")]
             timers["systemd timers"]
         end
         s3[("S3<br/>backups")]
-        cw["CloudWatch<br/>4 alarms"]
-        sns["SNS"]
+        cw["CloudWatch<br/>alarms"]
     end
 
-    visitor -->|HTTPS| caddy --> web -->|read-only| db
-    checker -->|insert-only| db
+    gov["5 government<br/>services"]
+    inbox(["My inbox"])
+
+    visitor -->|HTTPS| caddy --> web -->|read| db
+    checker -->|insert| db
     checker -->|HTTPS| gov
-    me -->|git push| actions -->|"OIDC, 15 min"| ssm -->|"one commit,<br/>rollback"| ec2
-    timers -->|"nightly pg_dump,<br/>append-only"| s3
-    timers -->|every 5 min| cw --> sns -->|email| inbox
+    actions -->|OIDC| ssm -->|deploy| ec2
+    timers -->|nightly| s3
+    timers -->|5 min| cw -->|"email (SNS)"| inbox
 ```
 
 - **Checks:** the checker asks each site once every 5 minutes (never more
