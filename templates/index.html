@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>govwatch: Brazilian government services status</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+    h1 { margin-bottom: .25rem; }
+    .sub { color: #555; margin-top: 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
+    th, td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #ddd; }
+    .up { color: #0a6b2d; font-weight: 600; }
+    .down { color: #b3261e; font-weight: 600; }
+    .err { color: #555; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <h1>govwatch</h1>
+  <p class="sub">Is it down, or is it just me? Public checks of Brazilian government services.</p>
+  <table>
+    <thead>
+      <tr><th>Service</th><th>Now</th><th>Response</th><th>Uptime 24h</th><th>Last check</th></tr>
+    </thead>
+    <tbody>
+    {% for s in sites %}
+      <tr>
+        <td>{{ s.url }}</td>
+        <td>
+          {% if s.ok %}<span class="up">Up</span>{% else %}<span class="down">Down</span>{% endif %}
+          {% if s.status_code %}({{ s.status_code }}){% endif %}
+          {% if s.error %}<div class="err">{{ s.error }}</div>{% endif %}
+        </td>
+        <td>{{ s.response_ms }} ms</td>
+        <td>{% if s.uptime_24h is not none %}{{ s.uptime_24h }}%{% else %}n/a{% endif %}</td>
+        <td>{{ s.checked_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5">No checks yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>

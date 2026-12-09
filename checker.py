@@ -1,9 +1,9 @@
-import os
 import time
 
 import httpx
-import psycopg
 from dotenv import load_dotenv
+
+from db import connect
 
 SITES = [
     "https://www.gov.br",
@@ -43,15 +43,8 @@ def check(url):
 
 
 def save(results):
-    conninfo = psycopg.conninfo.make_conninfo(
-        host=os.environ["POSTGRES_HOST"],
-        port=os.environ["POSTGRES_PORT"],
-        user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
-        dbname=os.environ["POSTGRES_DB"],
-    )
     # One transaction: either every result of this run is saved, or none.
-    with psycopg.connect(conninfo) as conn:
+    with connect("CHECKER_USER", "CHECKER_PASSWORD") as conn:
         conn.cursor().executemany(
             """
             INSERT INTO checks (url, ok, status_code, response_ms, error)

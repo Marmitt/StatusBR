@@ -1,0 +1,8 @@
+.env
+.git
+.venv
+.claude
+notes
+__pycache__
+db
+*.md
