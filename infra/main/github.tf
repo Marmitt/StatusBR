@@ -24,7 +24,7 @@ resource "aws_iam_role" "github_deploy" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
           # Only jobs in this repo that use the "production" environment, which
           # GitHub only allows from the main branch. Not forks, not pull requests.
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repo}:environment:production"
+          "token.actions.githubusercontent.com:sub" = "${var.github_oidc_subject_prefix}:environment:production"
         }
       }
     }]

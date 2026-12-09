@@ -27,10 +27,14 @@ variable "repo_url" {
   default = "https://github.com/Marmitt/StatusBR.git"
 }
 
-variable "github_repo" {
+variable "github_oidc_subject_prefix" {
   type        = string
-  description = "owner/name of the repo allowed to deploy through OIDC"
-  default     = "Marmitt/StatusBR"
+  description = "Start of the OIDC subject GitHub puts in this repo's tokens"
+  # GitHub's immutable format: owner and repo names plus their numeric ids. If
+  # the repo were deleted and someone recreated Marmitt/StatusBR, the ids would
+  # differ and AWS would refuse the token. Read it with:
+  #   gh api repos/Marmitt/StatusBR/actions/oidc/customization/sub
+  default = "repo:Marmitt@26420432/StatusBR@1488829446"
 }
 
 variable "vpc_cidr" {
