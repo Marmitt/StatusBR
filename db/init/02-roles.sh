@@ -10,6 +10,9 @@ CREATE ROLE web     LOGIN PASSWORD :'web_pw';
 -- checker: may only add rows.
 GRANT INSERT ON checks TO checker;
 GRANT USAGE ON SEQUENCE checks_id_seq TO checker;
+-- Only the time column, so a restarted checker knows when it last ran
+-- without being able to read results.
+GRANT SELECT (checked_at) ON checks TO checker;
 
 -- web: may only read rows.
 GRANT SELECT ON checks TO web;

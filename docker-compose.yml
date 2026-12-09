@@ -1,5 +1,13 @@
+# Without a limit, Docker's default json-file logs grow until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
+    logging: *logging
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
@@ -22,6 +30,7 @@ services:
       retries: 5
 
   web:
+    logging: *logging
     build: .
     restart: unless-stopped
     depends_on:
@@ -36,6 +45,26 @@ services:
       WEB_PASSWORD: ${WEB_PASSWORD}
     ports:
       - "127.0.0.1:8000:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  checker:
+    logging: *logging
+    build: .
+    command: ["python", "checker.py", "--loop"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      CHECKER_USER: ${CHECKER_USER}
+      CHECKER_PASSWORD: ${CHECKER_PASSWORD}
+    # No ports: nothing connects to the checker.
     read_only: true
     cap_drop: [ALL]
     security_opt:

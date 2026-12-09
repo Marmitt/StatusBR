@@ -1,4 +1,8 @@
+import logging
+import signal
+import threading
 import time
+from datetime import datetime, timezone
 
 import httpx
 from dotenv import load_dotenv
@@ -8,6 +12,8 @@ from sites import SITES
 
 
 TIMEOUT_SECONDS = 10
+# Politeness rule: never check a site more often than every 5 minutes.
+INTERVAL_SECONDS = 300
 HEADERS = {"User-Agent": "govwatch/0.1 (public uptime monitor)"}
 
 
@@ -48,10 +54,61 @@ def save(results):
         )
 
 
-if __name__ == "__main__":
-    load_dotenv()
+def run_once():
     results = [check(site["url"]) for site in SITES]
-    for r in results:
-        print(r)
     save(results)
-    print(f"Saved {len(results)} results.")
+    down = [r["url"] for r in results if not r["ok"]]
+    log.info("saved %d results, %d down%s", len(results), len(down), f": {down}" if down else "")
+
+
+def seconds_until_next(last_checked_at, now):
+    """How long to wait so two checks are never closer than the interval.
+
+    Matters after a restart: without it, a crash loop would hit the sites
+    again and again.
+    """
+    if last_checked_at is None:
+        return 0
+    elapsed = (now - last_checked_at).total_seconds()
+    return max(0, INTERVAL_SECONDS - elapsed)
+
+
+def last_check_time():
+    with connect("CHECKER_USER", "CHECKER_PASSWORD") as conn:
+        return conn.execute("SELECT max(checked_at) FROM checks").fetchone()[0]
+
+
+def loop():
+    stop = threading.Event()
+    # `docker compose stop` sends SIGTERM: finish quickly instead of being killed.
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+
+    wait = seconds_until_next(last_check_time(), datetime.now(timezone.utc))
+    if wait:
+        log.info("last check was recent, waiting %.0f s before the first run", wait)
+    while not stop.wait(wait):
+        started = time.monotonic()
+        try:
+            run_once()
+        except Exception:
+            # A database hiccup must not stop the monitor.
+            log.exception("run failed, will try again next interval")
+        wait = max(0, INTERVAL_SECONDS - (time.monotonic() - started))
+    log.info("stopped")
+
+
+log = logging.getLogger("checker")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is noise
+
+if __name__ == "__main__":
+    import sys
+
+    load_dotenv()
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
+    if "--loop" in sys.argv:
+        loop()
+    else:
+        run_once()
