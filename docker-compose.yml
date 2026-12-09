@@ -36,6 +36,16 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    # Same locks as the other containers. Postgres writes only to its data
+    # volume, its socket folder and /tmp; the two folders live in memory and
+    # programs cannot be run from them. Everything else is read-only.
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:size=1m,noexec,nosuid,nodev
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
   web:
     logging: *logging
