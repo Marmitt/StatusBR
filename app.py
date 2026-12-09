@@ -26,6 +26,10 @@ DAYS = 90  # daily bars
 INCIDENT_DAYS = 30  # outage list
 CONFIRM_FAILURES = 2  # one failed check could be our own network; two is an outage
 CACHE_SECONDS = 30  # many visitors, at most one set of queries every 30 s
+# Safety cap on failure streaks per page load: far above a normal month.
+# Confirmed outages are sorted first, so a flood of one-off failures can
+# never push a real outage off the list.
+INCIDENT_LIMIT = 1000
 
 LATEST = """
     SELECT DISTINCT ON (url) url, ok, status_code, response_ms, error, checked_at
@@ -80,8 +84,8 @@ INCIDENTS = """
            (SELECT min(c.checked_at) FROM checks c
             WHERE c.url = f.url AND c.ok AND c.checked_at > f.last_failed_at)
     FROM failures f
-    ORDER BY f.started_at DESC
-    LIMIT 40
+    ORDER BY f.failed_checks >= %(confirm)s DESC, f.started_at DESC
+    LIMIT %(limit)s
 """
 
 # Periods where the monitor itself recorded nothing (laptop asleep, crash...).
@@ -103,7 +107,14 @@ def fetch_all(conn):
         "latest": conn.execute(LATEST).fetchall(),
         "uptime": conn.execute(UPTIME).fetchall(),
         "daily": conn.execute(DAILY, {"days": DAYS}).fetchall(),
-        "incidents": conn.execute(INCIDENTS, {"days": INCIDENT_DAYS}).fetchall(),
+        "incidents": conn.execute(
+            INCIDENTS,
+            {
+                "days": INCIDENT_DAYS,
+                "confirm": CONFIRM_FAILURES,
+                "limit": INCIDENT_LIMIT,
+            },
+        ).fetchall(),
         "gaps": conn.execute(
             GAPS, {"days": INCIDENT_DAYS, "gap": GAP_AFTER}
         ).fetchall(),
@@ -215,8 +226,62 @@ def build_page(data, now):
         "summary": summarize(sites, now),
         "incidents": outages,
         "isolated": isolated,
+        "isolated_by_site": group_isolated(isolated),
         "gaps": gaps,
     }
+
+
+WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+
+
+def group_isolated(items):
+    """One-off failures per site, then per day, so the page stays short.
+
+    Sites keep the order of the list above them; days are newest first; the
+    times in a day are oldest first, like the 24-hour strip they are drawn on.
+    """
+    by_site = {}
+    for item in items:
+        at = item["started_at"].astimezone(BRASILIA)
+        group = by_site.setdefault(
+            item["url"],
+            {
+                "name": item["name"],
+                "url": item["url"],
+                "count": 0,
+                "last_at": item["started_at"],
+                "days": {},
+                "reasons": {},
+            },
+        )
+        group["count"] += 1
+        group["last_at"] = max(group["last_at"], item["started_at"])
+        group["days"].setdefault(at.date(), []).append(
+            {
+                "time": at.strftime("%H:%M"),
+                "iso": item["started_at"].isoformat(),
+                # Where the tick goes on a 0h-24h strip, in percent.
+                "position": round((at.hour * 60 + at.minute) / 1440 * 100, 2),
+                "reason": item["reason"],
+                "error": item["error"],
+                "ongoing": item["ongoing"],
+            }
+        )
+        reason = item["reason"] or "motivo desconhecido"
+        group["reasons"][reason] = group["reasons"].get(reason, 0) + 1
+
+    order = {s["url"]: i for i, s in enumerate(SITES)}
+    groups = sorted(by_site.values(), key=lambda g: order.get(g["url"], len(order)))
+    for group in groups:
+        group["days"] = [
+            {
+                "label": f"{WEEKDAYS[day.weekday()]}, {day:%d/%m}",
+                "failures": sorted(failures, key=lambda f: f["time"]),
+            }
+            for day, failures in sorted(group["days"].items(), reverse=True)
+        ]
+        group["reasons"] = sorted(group["reasons"].items(), key=lambda r: -r[1])
+    return groups
 
 
 def explain(error, status_code):

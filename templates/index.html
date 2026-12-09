@@ -81,6 +81,69 @@
     .ocorrencias .agora { color: var(--fora); font-weight: 650; }
     .nota { color: var(--tinta-suave); font-size: 0.9375rem; max-width: 40rem; }
 
+    /* Isolated failures: one closed row per site; open it for days and times. */
+    .isoladas { max-width: 46rem; border-bottom: 1px solid var(--regua); }
+    .servico { border-top: 1px solid var(--regua); }
+    .servico summary {
+      display: grid;
+      grid-template-columns: 1rem minmax(0, 1fr) auto;
+      gap: 0 0.75rem;
+      align-items: start;
+      padding: 0.85rem 0;
+      cursor: pointer;
+      list-style: none;
+    }
+    .servico summary::-webkit-details-marker { display: none; }
+    .servico summary::before {
+      content: "";
+      width: 0.45rem; height: 0.45rem;
+      margin: 0.5rem 0 0 0.1rem;
+      border-right: 2px solid currentColor;
+      border-bottom: 2px solid currentColor;
+      transform: rotate(-45deg);
+      transition: transform 150ms ease-out;
+    }
+    .servico[open] summary::before { transform: rotate(45deg); }
+    .servico summary:focus-visible { outline: 3px solid var(--tinta); outline-offset: 3px; }
+    .quem { font-weight: 650; }
+
+    .dias-falha, .motivos { list-style: none; margin: 0 0 0 1.75rem; padding: 0; }
+    .dias-falha li {
+      display: grid;
+      grid-template-columns: 5.25rem minmax(6rem, 1fr) minmax(0, 13rem);
+      gap: 0.25rem 1rem;
+      align-items: center;
+      padding: 0.3rem 0;
+      font-size: 0.9375rem;
+    }
+    .data { color: var(--tinta-suave); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* A day from 0h to 24h, split in four 6-hour blocks, one tick per failure. */
+    .faixa {
+      position: relative;
+      height: 0.625rem;
+      background: repeating-linear-gradient(90deg, var(--vazio) 0 calc(25% - 1px), var(--fundo) calc(25% - 1px) 25%);
+    }
+    .faixa i {
+      position: absolute;
+      top: -0.25rem; bottom: -0.25rem;
+      width: 3px; margin-left: -1px;
+      background: #8a5a00;
+    }
+    .horas { font-variant-numeric: tabular-nums; }
+    .horas .agora { color: var(--fora); font-weight: 650; }
+    .dias-falha .regua-dia { padding-top: 0; font-size: 0.75rem; color: var(--tinta-suave); }
+    .regua-dia > span:first-child { grid-column: 1; }
+    .horas-escala { position: relative; grid-column: 2; height: 1rem; }
+    .horas-escala span { position: absolute; transform: translateX(-50%); }
+    .horas-escala span:nth-child(1) { left: 0; transform: none; }
+    .horas-escala span:nth-child(2) { left: 25%; }
+    .horas-escala span:nth-child(3) { left: 50%; }
+    .horas-escala span:nth-child(4) { left: 75%; }
+    .horas-escala span:nth-child(5) { left: 100%; transform: translateX(-100%); }
+    .motivos { padding: 0.5rem 0 1rem; color: var(--tinta-suave); font-size: 0.875rem; }
+    .motivos li { display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); gap: 1rem; }
+    .vezes { font-variant-numeric: tabular-nums; }
+
     footer { max-width: 60rem; margin: 3rem auto; padding: 0 1.25rem; color: var(--tinta-suave); font-size: 0.9375rem; }
     footer p { margin: 0 0 0.75rem; max-width: 42rem; }
     .links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
@@ -91,6 +154,14 @@
       /* 90 bars do not fit a phone: show the last 30 days. */
       .barras i:nth-child(-n+60) { display: none; }
       .escala .longe { visibility: hidden; }
+      /* Phone: date and strip on one line, the times under the strip. */
+      .dias-falha, .motivos { margin-left: 0; }
+      .dias-falha li { grid-template-columns: 5rem minmax(0, 1fr); gap: 0.15rem 0.75rem; font-size: 0.875rem; }
+      .dias-falha .horas { grid-column: 2; }
+      .motivos li { grid-template-columns: 5rem minmax(0, 1fr); gap: 0.75rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .servico summary::before { transition: none; }
     }
   </style>
 </head>
@@ -159,22 +230,34 @@
       <p class="nota">Nenhuma queda confirmada até agora. Elas aparecem aqui automaticamente.</p>
       {% endif %}
 
-      {% if isolated %}
+      {% if isolated_by_site %}
       <h2 class="secao">Falhas isoladas</h2>
-      <p class="nota">Uma única verificação falhou e a seguinte já funcionou. Pode ter sido o site ou a rede no caminho até ele, inclusive do nosso lado, por isso não contamos como queda. Elas ainda contam na disponibilidade.</p>
-      <ul class="ocorrencias">
-        {% for i in isolated %}
-        <li>
-          {% if i.ongoing %}
-          <strong>{{ i.name }}</strong> falhou na última verificação, em {{ i.started_at|local_time }}. Se falhar de novo, vira queda confirmada.
-          {% else %}
-          <strong>{{ i.name }}</strong> falhou uma vez, em {{ i.started_at|local_time }}.
-          {% endif %}
-          {% if i.reason %}Motivo: {{ i.reason }}.{% endif %}
-          {% if i.error %}<span class="erro">Detalhe técnico: {{ i.error }}</span>{% endif %}
-        </li>
+      <p class="nota">Uma única verificação falhou e a seguinte já funcionou. Pode ter sido o site ou a rede no caminho até ele, inclusive do nosso lado, por isso não contamos como queda. Elas ainda contam na disponibilidade. Abra um serviço para ver os dias e os horários.</p>
+      <div class="isoladas">
+        {% for s in isolated_by_site %}
+        <details class="servico">
+          <summary>
+            <span class="quem">{{ s.name }}</span>
+            <span class="num">{{ s.count }} {{ "falha" if s.count == 1 else "falhas" }}<small>última: {{ s.last_at|local_time }}</small></span>
+          </summary>
+          <ul class="dias-falha">
+            {% for d in s.days %}
+            <li>
+              <span class="data">{{ d.label }}</span>
+              <span class="faixa" aria-hidden="true">{% for f in d.failures %}<i style="left: {{ f.position }}%"></i>{% endfor %}</span>
+              <span class="horas">{% for f in d.failures %}<time datetime="{{ f.iso }}" title="{{ f.reason or 'motivo desconhecido' }}{% if f.error %} ({{ f.error }}){% endif %}"{% if f.ongoing %} class="agora"{% endif %}>{{ f.time }}</time>{% if f.ongoing %} (última verificação){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+            </li>
+            {% endfor %}
+            <li class="regua-dia" aria-hidden="true"><span></span><span class="horas-escala"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></span></li>
+          </ul>
+          <ul class="motivos">
+            {% for reason, n in s.reasons %}
+            <li><span class="vezes">{{ n }} {{ "vez" if n == 1 else "vezes" }}</span><span>{{ reason }}</span></li>
+            {% endfor %}
+          </ul>
+        </details>
         {% endfor %}
-      </ul>
+      </div>
       {% endif %}
 
       {% if gaps %}

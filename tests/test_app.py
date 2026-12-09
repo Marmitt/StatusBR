@@ -267,3 +267,58 @@ def test_name_in_title_and_no_status_code_when_up(client):
     html = client(page([site("a", "up")])).get("/").text
     assert "<title>StatusBR" in html
     assert "código 200" not in html
+
+
+def blip(url, at, error="ReadTimeout: x"):
+    """One failed check followed by a good one: an isolated failure."""
+    return (url, at, at, 1, error, None, at + FIVE)
+
+
+def isolated_data(incidents):
+    urls = {row[0] for row in incidents}
+    return {
+        "latest": [(u, True, 200, 100, None, NOW) for u in urls],
+        "uptime": [],
+        "daily": [],
+        "incidents": incidents,
+        "gaps": [],
+    }
+
+
+def test_isolated_failures_are_grouped_by_site_then_day():
+    gov, correios = webapp.SITES[0]["url"], webapp.SITES[3]["url"]
+    data = isolated_data(
+        [
+            blip(correios, NOW - timedelta(hours=1)),
+            blip(gov, NOW - timedelta(hours=2)),
+            blip(gov, NOW - timedelta(days=1), "ConnectTimeout: y"),
+            blip(gov, NOW - timedelta(hours=3)),
+        ]
+    )
+    gov_group, correios_group = webapp.build_page(data, NOW)["isolated_by_site"]
+    # Same order as the site list, even though Correios failed last.
+    assert gov_group["name"] == "gov.br"
+    assert correios_group["count"] == 1
+    assert gov_group["count"] == 3
+    assert gov_group["last_at"] == NOW - timedelta(hours=2)
+    # Days newest first; times in Brasília, oldest first within the day.
+    today, yesterday = gov_group["days"]
+    assert today["label"] == "qua, 09/12"
+    assert yesterday["label"] == "ter, 08/12"
+    assert [f["time"] for f in today["failures"]] == ["09:00", "10:00"]
+    assert today["failures"][0]["position"] == 37.5  # 09:00 is 37.5% of a day
+    assert gov_group["reasons"] == [
+        ("o site aceitou a conexão, mas não respondeu em 10 segundos", 2),
+        ("o site não aceitou a conexão em 10 segundos", 1),
+    ]
+
+
+def test_isolated_section_starts_closed_and_escapes_remote_text(client):
+    evil = '"><script>alert(1)</script>'
+    url = webapp.SITES[0]["url"]
+    html = client(webapp.build_page(isolated_data([blip(url, NOW, evil)]), NOW))
+    html = html.get("/").text
+    assert '<details class="servico">' in html  # closed: no "open" attribute
+    assert "12:00" in html
+    assert evil not in html
+    assert "<script>" not in html

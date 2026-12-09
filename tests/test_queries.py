@@ -91,3 +91,17 @@ def test_daily_counts(conn):
     rows = [r for r in webapp.fetch_all(conn)["daily"] if r[0] == URL]
     assert sum(r[2] for r in rows) == 4
     assert sum(r[3] for r in rows) == 3
+
+
+def test_one_off_failures_never_push_out_an_outage(conn, monkeypatch):
+    before = webapp.fetch_all(conn)["incidents"]
+    outages = sum(1 for s in before if s[3] >= webapp.CONFIRM_FAILURES)
+    # One outage, then five newer one-off failures; the cap only has room for
+    # the outages. Sorted by time alone, the newer blips would take the slots.
+    rows = [(0, True), (5, False), (10, False), (15, True)]
+    for start in range(100, 150, 10):
+        rows += [(start, False), (start + 5, True)]
+    insert(conn, rows)
+    monkeypatch.setattr(webapp, "INCIDENT_LIMIT", outages + 1)
+    streaks = ours(webapp.fetch_all(conn)["incidents"])
+    assert [s[3] for s in streaks] == [2]
