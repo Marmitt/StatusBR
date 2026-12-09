@@ -19,3 +19,9 @@ updates:
     directories: [/infra/main, /infra/bootstrap]
     schedule: { interval: monthly }
     open-pull-requests-limit: 2
+
+  # Keeps the commit SHAs that pin our GitHub Actions up to date.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2

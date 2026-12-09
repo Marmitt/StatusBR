@@ -22,6 +22,10 @@ resource "random_id" "suffix" {
 }
 
 resource "aws_s3_bucket" "state" {
+  #checkov:skip=CKV_AWS_18:Access logs cost money; a private 1 MB state file does not need them
+  #checkov:skip=CKV_AWS_144:Cross-region copy costs money; versioning already protects against bad writes
+  #checkov:skip=CKV_AWS_145:SSE-S3 encryption is enough; a KMS key costs $1/month
+  #checkov:skip=CKV2_AWS_62:No one needs to be notified of state file events
   bucket = "statusbr-tfstate-${random_id.suffix.hex}"
 }
 

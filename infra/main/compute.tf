@@ -61,6 +61,7 @@ resource "aws_iam_instance_profile" "server" {
 
 # ---------- the server ----------
 resource "aws_instance" "server" {
+  #checkov:skip=CKV_AWS_126:Detailed monitoring costs extra; 5-minute basic metrics are enough
   ami                    = data.aws_ssm_parameter.ubuntu.value
   instance_type          = var.instance_type
   ebs_optimized          = true # t4g is EBS-optimized anyway; this just says so
@@ -79,7 +80,7 @@ resource "aws_instance" "server" {
   # and SSRF tricks with plain GET requests do not work.
   metadata_options {
     http_endpoint               = "enabled"
-    http_tokens                 = "required"
+    http_tokens                 = "required" # pragma: allowlist secret
     http_put_response_hop_limit = 1
   }
 

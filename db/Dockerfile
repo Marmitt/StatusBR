@@ -1,4 +1,5 @@
 # Official Postgres image plus the latest Alpine security updates.
+# checkov:skip=CKV_DOCKER_2:Healthchecks are defined in docker-compose.yml
 FROM postgres:17-alpine
 
 # The image normally starts as root and uses gosu to switch to the postgres

@@ -2,6 +2,7 @@
 # an internet gateway (free) and no NAT gateway (about $35/month).
 
 resource "aws_vpc" "main" {
+  #checkov:skip=CKV2_AWS_11:Flow logs cost CloudWatch money; revisit when there is an incident to investigate
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
@@ -14,6 +15,7 @@ resource "aws_internet_gateway" "main" {
 }
 
 resource "aws_subnet" "public" {
+  #checkov:skip=CKV_AWS_130:A public website needs a public IP; no NAT gateway on this budget
   vpc_id                  = aws_vpc.main.id
   cidr_block              = cidrsubnet(var.vpc_cidr, 8, 1)
   availability_zone       = var.availability_zone
@@ -49,6 +51,7 @@ resource "aws_security_group" "web" {
 
 # In: only the website. No SSH port: we connect through Systems Manager.
 resource "aws_vpc_security_group_ingress_rule" "http" {
+  #checkov:skip=CKV_AWS_260:Port 80 is needed for the Let's Encrypt check and the redirect to HTTPS
   security_group_id = aws_security_group.web.id
   description       = "HTTP, only to redirect to HTTPS and for the certificate check"
   cidr_ipv4         = "0.0.0.0/0"

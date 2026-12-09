@@ -40,5 +40,5 @@ resource "aws_iam_account_password_policy" "strict" {
   require_numbers                = true
   require_symbols                = true
   password_reuse_prevention      = 24
-  allow_users_to_change_password = true
+  allow_users_to_change_password = true # pragma: allowlist secret
 }

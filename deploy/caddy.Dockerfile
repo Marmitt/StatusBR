@@ -1,5 +1,6 @@
 # Official Caddy image plus the latest Alpine security updates.
 # Caddy faces the internet, so it gets patched first.
+# checkov:skip=CKV_DOCKER_2:Healthchecks are defined in docker-compose.yml
 FROM caddy:2-alpine
 RUN apk upgrade --no-cache \
  && addgroup -S caddy \

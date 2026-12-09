@@ -2,7 +2,8 @@
 
 Every test runs inside a transaction that is always rolled back, so nothing
 is ever saved and other connections never see the test rows.
-Skipped when the database is not running.
+Skipped when the database is not running, except in CI (REQUIRE_DB=1), where
+a skipped test would look green while testing nothing.
 """
 
 import os
@@ -30,6 +31,8 @@ def conn():
             connect_timeout=3,
         )
     except (psycopg.OperationalError, KeyError):
+        if os.environ.get("REQUIRE_DB"):
+            raise
         pytest.skip("database not running")
     try:
         yield c

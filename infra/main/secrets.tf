@@ -9,6 +9,7 @@ resource "random_password" "db" {
 }
 
 resource "aws_ssm_parameter" "db" {
+  #checkov:skip=CKV_AWS_337:The AWS-managed key is free; a customer KMS key costs $1/month for no gain here
   for_each = random_password.db
   name     = "/statusbr/db/${each.key}-password"
   type     = "SecureString"
