@@ -1,44 +1,148 @@
 <!doctype html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>govwatch: Brazilian government services status</title>
+  <title>É só comigo ou caiu mesmo? govwatch</title>
+  <meta name="description" content="Verificação independente, a cada 5 minutos, dos serviços online do governo federal brasileiro.">
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
-    h1 { margin-bottom: .25rem; }
-    .sub { color: #555; margin-top: 0; }
-    table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; }
-    th, td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #ddd; }
-    .up { color: #0a6b2d; font-weight: 600; }
-    .down { color: #b3261e; font-weight: 600; }
-    .err { color: #555; font-size: .85rem; }
+    :root {
+      --fundo: #e6e8ea;
+      --tinta: #1b2430;
+      --tinta-suave: #4b5560;
+      --regua: #c3c8cd;
+      --no-ar: #0f6b3f;
+      --lento: #f2b134;
+      --fora: #b3261e;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --titulo: "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--fundo);
+      color: var(--tinta);
+      font: 1rem/1.5 var(--sans);
+    }
+    a { color: inherit; }
+    a:focus-visible { outline: 3px solid var(--tinta); outline-offset: 3px; }
+
+    /* The one bold element: the whole top band takes the colour of the answer. */
+    .resposta { padding: clamp(2rem, 6vw, 4.5rem) 1.25rem clamp(2rem, 5vw, 3.5rem); }
+    .resposta.up   { background: var(--no-ar); color: #fff; }
+    .resposta.slow { background: var(--lento); color: #231800; }
+    .resposta.down { background: var(--fora);  color: #fff; }
+    .resposta.none { background: var(--tinta-suave); color: #fff; }
+    .miolo { max-width: 60rem; margin: 0 auto; }
+    h1 {
+      margin: 0;
+      font: 700 clamp(3.25rem, 11vw, 7.5rem)/0.95 var(--titulo);
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .apoio { margin: 1.5rem 0 0; max-width: 34rem; font-size: 1.125rem; }
+
+    main { padding: 0 1.25rem; }
+    .lista { list-style: none; margin: 2rem auto 0; padding: 0; max-width: 60rem; }
+    .linha {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) auto 6.5rem 7.5rem;
+      gap: 0.5rem 1.5rem;
+      align-items: center;
+      padding: 1.1rem 0;
+      border-top: 1px solid var(--regua);
+    }
+    .linha:last-child { border-bottom: 1px solid var(--regua); }
+    .nome { font-weight: 650; font-size: 1.125rem; margin: 0; }
+    .estado { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.15rem; font-size: 0.9375rem; }
+    .lampada { width: 0.75rem; height: 0.75rem; border-radius: 50%; flex: none; background: currentColor; }
+    .estado.up   { color: var(--no-ar); }
+    .estado.slow { color: #8a5a00; }
+    .estado.down { color: var(--fora); }
+    .estado .texto { color: var(--tinta); }
+    .erro { grid-column: 1 / -1; margin: 0; color: var(--tinta-suave); font-size: 0.875rem; overflow-wrap: anywhere; }
+    .num { font-variant-numeric: tabular-nums; text-align: right; }
+    .num small { display: block; color: var(--tinta-suave); font-size: 0.8125rem; }
+
+    /* One bar per check, oldest on the left. */
+    .barras { display: flex; align-items: flex-end; gap: 2px; height: 1.75rem; }
+    .barras i { display: block; width: 5px; height: 100%; background: var(--no-ar); }
+    .barras i.slow { background: var(--lento); }
+    .barras i.down { background: var(--fora); }
+
+    footer { max-width: 60rem; margin: 2.5rem auto 3rem; padding: 0 1.25rem; color: var(--tinta-suave); font-size: 0.9375rem; }
+    footer p { margin: 0 0 0.75rem; max-width: 40rem; }
+
+    .links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+
+    .vazio { padding: 2rem 0; border-top: 1px solid var(--regua); border-bottom: 1px solid var(--regua); }
+
+    @media (max-width: 42rem) {
+      .linha { grid-template-columns: 1fr auto; }
+      .barras { grid-column: 1 / -1; order: 3; }
+      .linha .num { text-align: left; }
+      .linha .num.resp { order: 4; }
+      .linha .num.disp { order: 5; text-align: right; }
+    }
   </style>
 </head>
 <body>
-  <h1>govwatch</h1>
-  <p class="sub">Is it down, or is it just me? Public checks of Brazilian government services.</p>
-  <table>
-    <thead>
-      <tr><th>Service</th><th>Now</th><th>Response</th><th>Uptime 24h</th><th>Last check</th></tr>
-    </thead>
-    <tbody>
-    {% for s in sites %}
-      <tr>
-        <td>{{ s.url }}</td>
-        <td>
-          {% if s.ok %}<span class="up">Up</span>{% else %}<span class="down">Down</span>{% endif %}
-          {% if s.status_code %}({{ s.status_code }}){% endif %}
-          {% if s.error %}<div class="err">{{ s.error }}</div>{% endif %}
-        </td>
-        <td>{{ s.response_ms }} ms</td>
-        <td>{% if s.uptime_24h is not none %}{{ s.uptime_24h }}%{% else %}n/a{% endif %}</td>
-        <td>{{ s.checked_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
-      </tr>
+  <header class="resposta {{ summary.state }}">
+    <div class="miolo">
+      <h1>{{ summary.headline }}</h1>
+      <p class="apoio">
+        Verificamos os serviços do governo federal a cada 5 minutos, de fora do governo,
+        para você saber se o problema é seu ou deles.
+      </p>
+    </div>
+  </header>
+
+  <main>
+    {% if sites %}
+    <ul class="lista">
+      {% for s in sites %}
+      <li class="linha">
+        <div>
+          <h2 class="nome">{{ s.name }}</h2>
+          <div class="estado {{ s.state }}">
+            <span class="lampada" aria-hidden="true"></span>
+            <span class="texto">
+              {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% else %}Fora do ar{% endif %}
+              {% if s.status_code %}(código {{ s.status_code }}){% endif %}
+            </span>
+          </div>
+        </div>
+        <div class="barras" role="img"
+             aria-label="Últimas {{ s.history|length }} verificações: {{ s.history|select('equalto', 'up')|list|length }} no ar, {{ s.history|select('equalto', 'slow')|list|length }} lentas, {{ s.history|select('equalto', 'down')|list|length }} fora do ar">
+          {% for h in s.history %}<i class="{{ h }}"></i>{% endfor %}
+        </div>
+        <div class="num resp">{{ s.response_ms }} ms<small>última resposta</small></div>
+        <div class="num disp">
+          {% if s.uptime_24h is not none %}{{ s.uptime_24h }}%{% else %}sem dados{% endif %}
+          <small>nas últimas 24 h</small>
+        </div>
+        {% if s.error %}<p class="erro">{{ s.error }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
     {% else %}
-      <tr><td colspan="5">No checks yet.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+    <div class="lista vazio">
+      <p>Ainda sem verificações. A primeira rodada acontece em até 5 minutos.</p>
+    </div>
+    {% endif %}
+  </main>
+
+  <footer>
+    {% if updated %}<p>Última verificação em {{ updated|local_time }} (horário de Brasília).</p>{% endif %}
+    <p>
+      Projeto independente, sem ligação com o governo. Um serviço aparece como lento quando
+      demora mais de 2 segundos para responder e como fora do ar quando não responde ou
+      devolve erro.
+    </p>
+    <p class="links">
+      <a href="/api/status">Dados em JSON</a>
+      <a href="https://github.com/Marmitt/govwatch">Código no GitHub</a>
+    </p>
+  </footer>
 </body>
 </html>

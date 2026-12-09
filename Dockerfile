@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py db.py checker.py ./
+COPY app.py db.py sites.py checker.py ./
 COPY templates ./templates
 
 # Do not run as root inside the container.

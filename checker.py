@@ -4,14 +4,8 @@ import httpx
 from dotenv import load_dotenv
 
 from db import connect
+from sites import SITES
 
-SITES = [
-    "https://www.gov.br",
-    "https://www.gov.br/receitafederal",
-    "https://meu.inss.gov.br",
-    "https://www.correios.com.br",
-    "https://servicodados.ibge.gov.br/api/v1/localidades/estados",
-]
 
 TIMEOUT_SECONDS = 10
 HEADERS = {"User-Agent": "govwatch/0.1 (public uptime monitor)"}
@@ -56,7 +50,7 @@ def save(results):
 
 if __name__ == "__main__":
     load_dotenv()
-    results = [check(url) for url in SITES]
+    results = [check(site["url"]) for site in SITES]
     for r in results:
         print(r)
     save(results)
