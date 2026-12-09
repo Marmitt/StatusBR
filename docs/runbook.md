@@ -104,14 +104,75 @@ The `.dump` file restores into Postgres with `pg_restore`. The `.csv` file
 opens in any spreadsheet. It holds only public check results, so it is safe
 to publish (for example as a GitHub release asset).
 
-## Restore a dump
+## Backups
+
+Every night at about 03:00 Brasília the server runs `deploy/host/backup.sh`:
+`pg_dump`, a check that `pg_restore` can read the file, and an upload to the
+private backup bucket, kept for 30 days. The server can only add files there;
+reading them needs your own login.
+
+Run one now, in a shell on the server:
 
 ```bash
-pg_restore -h <host> -p <port> -U statusbr -d statusbr --data-only backups/<file>.dump
+sudo systemctl start statusbr-backup.service
+journalctl -u statusbr-backup.service -n 5 --no-pager
 ```
 
-Then compare row counts and `max(id)` on both sides. A backup that has never
-been restored is not a backup.
+### Restore drill (monthly)
+
+A backup that has never been restored is not a backup. On the laptop:
+
+```bash
+BUCKET=$(aws ssm get-parameter --region sa-east-1 --with-decryption \
+  --name /statusbr/backup-bucket --query Parameter.Value --output text)
+KEY=$(aws s3api list-objects-v2 --region sa-east-1 --bucket "$BUCKET" --prefix backups/ \
+  --query 'sort_by(Contents,&LastModified)[-1].Key' --output text)
+(umask 077; aws s3api get-object --region sa-east-1 --bucket "$BUCKET" --key "$KEY" \
+  backups/latest.dump --query Metadata.rows)        # rows at backup time
+
+# A brand-new database from our own image: schema and roles from db/init.
+docker run -d --name statusbr-restore-test \
+  -e POSTGRES_USER=statusbr -e POSTGRES_DB=statusbr \
+  -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+  -e CHECKER_PASSWORD="$(openssl rand -hex 16)" -e WEB_PASSWORD="$(openssl rand -hex 16)" \
+  -v statusbr-restore-test:/var/lib/postgresql/data \
+  -v "$PWD/db/init:/docker-entrypoint-initdb.d:ro" statusbr-db:latest
+docker exec -i statusbr-restore-test pg_restore -U statusbr -d statusbr --data-only --exit-on-error < backups/latest.dump
+docker exec statusbr-restore-test psql -U statusbr -d statusbr \
+  -c "select count(*), min(checked_at), max(checked_at) from checks"
+docker stop statusbr-restore-test && docker rm statusbr-restore-test && docker volume rm statusbr-restore-test
+```
+
+The count must match the `rows` metadata. Last drill: 9 Dec 2026, 235 of 235
+rows, sequence and roles intact.
+
+### If the server is lost
+
+`terraform apply` builds a new one with an empty database (schema and roles
+from `db/init`). Then load the latest backup with `pg_restore --data-only`, as
+in the drill, inside the server's `db` container.
+
+## Alarms
+
+The server publishes four numbers every 5 minutes (`deploy/host/monitor.sh`).
+Each alarm emails when it goes bad and again when it recovers.
+
+| Alarm | Means | Look first at |
+|---|---|---|
+| `statusbr-checker-stalled` | No new check for 15+ minutes, or the server stopped reporting at all | `docker compose ps`, `docker compose logs checker db`; no numbers at all: EC2 console, status checks |
+| `statusbr-site-down` | The public page did not answer over HTTPS | `docker compose logs caddy web`, certificate renewal |
+| `statusbr-backup-missing` | No good backup in 26 hours | `journalctl -u statusbr-backup.service` |
+| `statusbr-disk-filling` | Disk over 80% | `docker system df`, `docker builder prune` |
+
+Send a test email (it returns to its real state within minutes):
+
+```bash
+aws cloudwatch set-alarm-state --region sa-east-1 --alarm-name statusbr-site-down \
+  --state-value ALARM --state-reason "test of the alert email"
+```
+
+Right after a new server starts, `statusbr-checker-stalled` is in ALARM until
+the first numbers arrive (about 10 minutes): no numbers is treated as down.
 
 ## Costs
 
@@ -137,14 +198,17 @@ Order matters: save the data first, then destroy.
 
 1. `aws login`.
 2. Take screenshots of the status page and write the outage report.
-3. [Copy the database to the laptop](#copy-the-database-to-the-laptop) and
-   check the row count in the dump.
-4. Destroy the app:
+3. Keep a final copy: download the latest backup as in the
+   [restore drill](#restore-drill-monthly) and check its row count. Optionally
+   also export a CSV through the tunnel ([Copy the database to the laptop](#copy-the-database-to-the-laptop)).
+4. Allow the backup bucket to be deleted, then destroy the app:
    ```bash
-   terraform -chdir=infra/main destroy    # read the plan, then type yes
+   # in infra/main/terraform.tfvars: allow_destroying_backups = true
+   terraform -chdir=infra/main apply                    # only flips that setting
+   terraform -chdir=infra/main destroy                  # read the plan, then type yes
    ```
-   This removes the server, its disk, its public IP, the VPC and the stored
-   passwords. Costs stop within the hour.
+   This removes the server, its disk, its IP, the VPC, the stored passwords,
+   the alarms and the backups. Costs stop within the hour.
 5. Check that nothing is left: EC2 → Instances, Volumes, Elastic IPs in
    sa-east-1 should be empty. Check the bill the next day.
 6. Optional: the bootstrap stack (state bucket and guardrails) costs about $0.
@@ -155,5 +219,6 @@ Order matters: save the data first, then destroy.
 ```bash
 .venv/bin/pip-audit -r requirements.txt
 docker scout quickview local://statusbr-web:latest   # also statusbr-db, statusbr-caddy
+# CI runs all of these plus ShellCheck and Trivy on every push
 checkov -d . --framework terraform dockerfile --skip-path .venv
 ```

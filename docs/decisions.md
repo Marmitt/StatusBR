@@ -60,7 +60,9 @@ state in a bucket it has not created yet.
 Caddy gets and renews a Let's Encrypt certificate by itself. sslip.io turns
 `1-2-3-4.sslip.io` into `1.2.3.4`, so no domain is needed. Trade-off: an ugly
 address that depends on a free third-party service; a domain costs $10-15/year
-and can replace it later.
+and can replace it later. Reviewed 9 Dec 2026: a free `statusbr.duckdns.org`
+and a paid `statusbr.com.br` (about R$40/year) were both available; kept
+sslip.io for now.
 
 ### 9. An outage needs two failed checks in a row
 
@@ -126,3 +128,38 @@ deployed; it only reaches the repo.
 Same price as the automatic public IP ($0.005/hour). The automatic one changes
 on every stop/start, which would change the sslip.io address and the HTTPS
 certificate, for example when moving to t4g.micro.
+
+### 16. Alarms in CloudWatch, fed by the server
+
+Every 5 minutes the server publishes four numbers: minutes since the last
+check, whether the public page answers over HTTPS, disk use, and hours since
+the last backup. Four alarms email through SNS when one goes bad. The
+checker-stalled alarm treats *missing* numbers as bad, so a dead server is
+reported too: this is the dead man's switch.
+
+Cost: none, inside CloudWatch's always-free 10 metrics and 10 alarms and SNS's
+1,000 free emails. Rejected: CloudWatch Synthetics (about $10/month for a
+5-minute canary) and Route 53 health checks (about $1.75/month). Limitation:
+the HTTPS check runs from the server itself, so it cannot see a network
+problem between the internet and AWS; a second location is planned.
+
+### 17. Append-only backups
+
+Nightly `pg_dump`, checked with `pg_restore --list` before upload, kept 30
+days in a versioned, encrypted, private bucket. The server may only add files
+under `backups/`: no list, read or delete. A break-in on the server can neither
+read old backups nor wipe them. Restores use a person's own login, and a
+restore drill has been done (235 of 235 rows). `terraform destroy` cannot
+delete the bucket unless `allow_destroying_backups` is set on purpose.
+
+### 18. No build provenance on our images
+
+Docker attaches a provenance record with a timestamp to every image by
+default, so every rebuild had a new image id and every deploy restarted all
+containers, the database included, even when nothing changed. The record
+helps people verify images pulled from a registry; ours are built and run on
+the same server and never published. Turned off with
+`BUILDX_NO_DEFAULT_ATTESTATIONS=1` in the deploy script. (`provenance: false`
+in the Compose file was tried first: GitHub's runners have an older Compose
+that rejects it, and CI stopped the release.) Turn the record back on if
+images are ever pushed to a registry.
