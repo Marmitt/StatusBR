@@ -2,14 +2,13 @@ import logging
 import signal
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 from dotenv import load_dotenv
 
 from db import connect
 from sites import SITES
-
 
 TIMEOUT_SECONDS = 10
 # Politeness rule: never check a site more often than every 5 minutes.
@@ -58,7 +57,12 @@ def run_once():
     results = [check(site["url"]) for site in SITES]
     save(results)
     down = [r["url"] for r in results if not r["ok"]]
-    log.info("saved %d results, %d down%s", len(results), len(down), f": {down}" if down else "")
+    log.info(
+        "saved %d results, %d down%s",
+        len(results),
+        len(down),
+        f": {down}" if down else "",
+    )
 
 
 def seconds_until_next(last_checked_at, now):
@@ -84,7 +88,7 @@ def loop():
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
 
-    wait = seconds_until_next(last_check_time(), datetime.now(timezone.utc))
+    wait = seconds_until_next(last_check_time(), datetime.now(UTC))
     if wait:
         log.info("last check was recent, waiting %.0f s before the first run", wait)
     while not stop.wait(wait):

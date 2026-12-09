@@ -4,7 +4,10 @@ SITES = [
     {"name": "Receita Federal", "url": "https://www.gov.br/receitafederal"},
     {"name": "Meu INSS", "url": "https://meu.inss.gov.br"},
     {"name": "Correios", "url": "https://www.correios.com.br"},
-    {"name": "IBGE, API de localidades", "url": "https://servicodados.ibge.gov.br/api/v1/localidades/estados"},
+    {
+        "name": "IBGE, API de localidades",
+        "url": "https://servicodados.ibge.gov.br/api/v1/localidades/estados",
+    },
 ]
 
 NAMES = {s["url"]: s["name"] for s in SITES}

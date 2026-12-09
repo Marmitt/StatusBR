@@ -8,6 +8,10 @@ x-logging: &logging
 services:
   db:
     logging: *logging
+    # Limits stop one runaway container from starving the others.
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
@@ -31,6 +35,14 @@ services:
 
   web:
     logging: *logging
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     build: .
     restart: unless-stopped
     depends_on:
@@ -52,6 +64,9 @@ services:
 
   checker:
     logging: *logging
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
     build: .
     command: ["python", "checker.py", "--loop"]
     restart: unless-stopped
