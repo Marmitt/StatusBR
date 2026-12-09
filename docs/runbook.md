@@ -66,6 +66,29 @@ if the new containers are not healthy, and the workflow turns red.
 To deploy what is on `main` by hand: `./deploy/update.sh` (same script, same
 rollback).
 
+### If the deploy says "Not authorized to perform sts:AssumeRoleWithWebIdentity"
+
+GitHub's token did not match the deploy role's trust policy. Compare what
+GitHub sends with what the role expects:
+
+```bash
+gh api repos/Marmitt/StatusBR/actions/oidc/customization/sub   # sub_claim_prefix
+grep -A3 'variable "github_oidc_subject_prefix"' infra/main/variables.tf
+```
+
+About 5 minutes after the failure, CloudTrail also shows the subject each
+refused token carried:
+
+```bash
+aws cloudtrail lookup-events --region sa-east-1 --max-results 5 \
+  --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity \
+  --output json | jq -r '.Events[].CloudTrailEvent | fromjson
+    | [.eventTime, (.errorCode // "OK"), .userIdentity.userName] | @tsv'
+```
+
+Fix the expected value; never widen it with a wildcard. See the
+[postmortem](postmortems/2026-12-09-first-deploy-refused.md).
+
 ## Open a shell on the server
 
 ```bash
