@@ -11,6 +11,11 @@ set -euo pipefail
 
 COMMIT="{{ commit }}"
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+# Docker attaches a provenance record with a timestamp to each image by default,
+# so every rebuild got a new image id and every deploy restarted all containers,
+# the database too. The record helps verify images pulled from a registry; ours
+# never leave this server. Without it, unchanged services keep running.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 cd /opt/statusbr
 
 PREVIOUS=$(git rev-parse HEAD)
