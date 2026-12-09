@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>É só comigo ou caiu mesmo? govwatch</title>
+  <title>StatusBR: os serviços do governo estão no ar?</title>
   <meta name="description" content="Verificação independente, a cada 5 minutos, dos serviços online do governo federal brasileiro.">
   <style>
     :root {
@@ -37,6 +37,7 @@
       letter-spacing: -0.02em;
       text-wrap: balance;
     }
+    .marca { display: inline-block; margin-bottom: 1.25rem; font: 700 1.25rem/1 var(--titulo); text-decoration: none; }
     .apoio { margin: 1.5rem 0 0; max-width: 34rem; font-size: 1.125rem; }
 
     main { padding: 0 1.25rem; }
@@ -60,6 +61,8 @@
     .estado.slow { color: #8a5a00; }
     .estado.down { color: var(--fora); }
     .estado .texto { color: var(--tinta); }
+    .motivo { margin: 0.35rem 0 0; font-size: 0.9375rem; max-width: 36rem; }
+    .ocorrencias .erro { display: block; margin-top: 0.2rem; }
     .erro { margin: 0.25rem 0 0; color: var(--tinta-suave); font-size: 0.875rem; overflow-wrap: anywhere; }
     .num { font-variant-numeric: tabular-nums; text-align: right; }
     .num small { display: block; color: var(--tinta-suave); font-size: 0.8125rem; }
@@ -95,6 +98,7 @@
 <body>
   <header class="resposta {{ summary.state }}">
     <div class="miolo">
+      <a class="marca" href="/">StatusBR</a>
       <h1>{{ summary.headline }}</h1>
       <p class="apoio">
         {% if summary.detail %}{{ summary.detail }}{% else %}
@@ -115,13 +119,12 @@
             <div class="estado {{ s.state }}">
               <span class="lampada" aria-hidden="true"></span>
               <span class="texto">
-                {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% else %}Fora do ar{% endif %}
-                {% if s.status_code %}(código {{ s.status_code }}){% endif %}
+                {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% elif s.confirmed %}Fora do ar{% else %}Falhou na última verificação{% endif %}
               </span>
             </div>
-            {% if s.error %}<p class="erro">{{ s.error }}</p>{% endif %}
+            {% if s.reason %}<p class="motivo">Motivo: {{ s.reason }}.</p>{% endif %}
           </div>
-          <div class="num resp">{{ s.response_ms }} ms<small>última resposta</small></div>
+          <div class="num resp">{{ s.response_ms|pt_seconds }}<small>tempo de resposta</small></div>
           <div class="num">{{ s.uptime_30d|pt_percent }}<small>no ar em 30 dias</small></div>
           <div class="dias">
             <div class="barras" role="img"
@@ -149,12 +152,31 @@
           <strong>{{ i.name }}</strong> ficou fora do ar por {{ i.duration }},
           de {{ i.started_at|local_time }} até {{ i.recovered_at|local_time if i.recovered_at else "o fim dos dados" }}.
           {% endif %}
-          {% if i.error %}<span class="erro">Primeiro erro: {{ i.error }}</span>{% endif %}
+          {% if i.reason %}Motivo: {{ i.reason }}.{% endif %}
+          {% if i.error %}<span class="erro">Detalhe técnico: {{ i.error }}</span>{% endif %}
         </li>
         {% endfor %}
       </ul>
       {% else %}
       <p class="nota">Nenhuma queda confirmada até agora. Elas aparecem aqui automaticamente.</p>
+      {% endif %}
+
+      {% if isolated %}
+      <h2 class="secao">Falhas isoladas</h2>
+      <p class="nota">Uma única verificação falhou e a seguinte já funcionou. Pode ter sido o site ou a rede no caminho até ele, inclusive do nosso lado, por isso não contamos como queda. Elas ainda contam na disponibilidade.</p>
+      <ul class="ocorrencias">
+        {% for i in isolated %}
+        <li>
+          {% if i.ongoing %}
+          <strong>{{ i.name }}</strong> falhou na última verificação, em {{ i.started_at|local_time }}. Se falhar de novo, vira queda confirmada.
+          {% else %}
+          <strong>{{ i.name }}</strong> falhou uma vez, em {{ i.started_at|local_time }}.
+          {% endif %}
+          {% if i.reason %}Motivo: {{ i.reason }}.{% endif %}
+          {% if i.error %}<span class="erro">Detalhe técnico: {{ i.error }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
       {% endif %}
 
       {% if gaps %}
@@ -172,14 +194,14 @@
   <footer>
     <p>
       Projeto independente, sem ligação com o governo. Um serviço está lento quando demora
-      mais de 2 segundos para responder, e fora do ar quando não responde ou devolve erro.
+      mais de 2 segundos para responder, e fora do ar quando não responde em 10 segundos ou devolve erro.
       Uma queda só é confirmada depois de duas verificações seguidas com falha, e as
       durações têm precisão de 5 minutos.
     </p>
     <p class="links">
       <a href="/api/status">Dados em JSON</a>
       <a href="/api/incidents">Quedas em JSON</a>
-      <a href="https://github.com/Marmitt/govwatch">Código no GitHub</a>
+      <a href="https://github.com/Marmitt/StatusBR">Código no GitHub</a>
     </p>
   </footer>
 </body>

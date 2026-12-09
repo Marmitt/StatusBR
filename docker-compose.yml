@@ -1,3 +1,5 @@
+name: statusbr
+
 # Without a limit, Docker's default json-file logs grow until the disk is full.
 x-logging: &logging
   driver: json-file

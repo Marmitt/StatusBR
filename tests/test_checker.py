@@ -61,7 +61,7 @@ def test_request_uses_timeout_redirects_and_identifies_itself(monkeypatch):
     checker.check("https://example.test")
     assert seen["timeout"] == checker.TIMEOUT_SECONDS
     assert seen["follow_redirects"] is True
-    assert "govwatch" in seen["headers"]["User-Agent"]
+    assert "StatusBR" in seen["headers"]["User-Agent"]
 
 
 def test_interval_is_never_below_five_minutes():

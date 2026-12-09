@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 
+from checker import TIMEOUT_SECONDS
 from db import connect
 from sites import NAMES, SITES
 
@@ -57,7 +58,7 @@ DAILY = """
 # Subtracting two row numbers gives the same value for every row of a streak.
 INCIDENTS = """
     WITH ordered AS (
-        SELECT url, ok, checked_at, error,
+        SELECT url, ok, checked_at, error, status_code,
                row_number() OVER (PARTITION BY url ORDER BY checked_at)
              - row_number() OVER (PARTITION BY url, ok ORDER BY checked_at) AS streak
         FROM checks
@@ -68,18 +69,19 @@ INCIDENTS = """
                min(checked_at) AS started_at,
                max(checked_at) AS last_failed_at,
                count(*) AS failed_checks,
-               (array_agg(error ORDER BY checked_at))[1] AS first_error
+               (array_agg(error ORDER BY checked_at))[1] AS first_error,
+               (array_agg(status_code ORDER BY checked_at))[1] AS first_status
         FROM ordered
         WHERE NOT ok
         GROUP BY url, streak
     )
     SELECT f.url, f.started_at, f.last_failed_at, f.failed_checks, f.first_error,
+           f.first_status,
            (SELECT min(c.checked_at) FROM checks c
             WHERE c.url = f.url AND c.ok AND c.checked_at > f.last_failed_at)
     FROM failures f
-    WHERE f.failed_checks >= %(confirm)s
     ORDER BY f.started_at DESC
-    LIMIT 20
+    LIMIT 40
 """
 
 # Periods where the monitor itself recorded nothing (laptop asleep, crash...).
@@ -101,9 +103,7 @@ def fetch_all(conn):
         "latest": conn.execute(LATEST).fetchall(),
         "uptime": conn.execute(UPTIME).fetchall(),
         "daily": conn.execute(DAILY, {"days": DAYS}).fetchall(),
-        "incidents": conn.execute(
-            INCIDENTS, {"days": INCIDENT_DAYS, "confirm": CONFIRM_FAILURES}
-        ).fetchall(),
+        "incidents": conn.execute(INCIDENTS, {"days": INCIDENT_DAYS}).fetchall(),
         "gaps": conn.execute(
             GAPS, {"days": INCIDENT_DAYS, "gap": GAP_AFTER}
         ).fetchall(),
@@ -158,6 +158,27 @@ def build_page(data, now):
         daily.setdefault(url, {})[day] = (total, up)
     today = now.astimezone(BRASILIA).date()
 
+    # Failure streaks: 2+ in a row is a confirmed outage, 1 is an isolated failure.
+    outages, isolated, current_streak = [], [], {}
+    for url, started, _last, failed, error, status_code, recovered in data["incidents"]:
+        latest_ok = latest[url][1] if url in latest else None
+        ongoing = recovered is None and latest_ok is False
+        if ongoing:
+            current_streak[url] = failed
+        item = {
+            "name": NAMES.get(url, url),
+            "url": url,
+            "started_at": started,
+            "recovered_at": recovered,
+            "ongoing": ongoing,
+            "duration": format_duration((recovered or now) - started),
+            "failed_checks": failed,
+            "error": error,
+            "status_code": status_code,
+            "reason": explain(error, status_code),
+        }
+        (outages if failed >= CONFIRM_FAILURES else isolated).append(item)
+
     # Sites we monitor first, in our order; then any other url found in the data.
     urls = [s["url"] for s in SITES] + [u for u in latest if u not in NAMES]
     sites = []
@@ -171,31 +192,17 @@ def build_page(data, now):
                 "name": NAMES.get(url, url),
                 "url": url,
                 "state": state_of(ok, response_ms),
+                # Down, but only one failed check so far: could be a blip.
+                "confirmed": ok or current_streak.get(url, 1) >= CONFIRM_FAILURES,
                 "ok": ok,
                 "status_code": status_code,
                 "response_ms": response_ms,
                 "error": error,
+                "reason": None if ok else explain(error, status_code),
                 "checked_at": checked_at,
                 "uptime_24h": percent(up_24h, total_24h),
                 "uptime_30d": percent(up_30d, total_30d),
                 "days": day_bars(daily.get(url, {}), today),
-            }
-        )
-
-    incidents = []
-    for url, started, _last_failed, failed, error, recovered in data["incidents"]:
-        end = recovered or now
-        latest_ok = latest[url][1] if url in latest else None
-        incidents.append(
-            {
-                "name": NAMES.get(url, url),
-                "url": url,
-                "started_at": started,
-                "recovered_at": recovered,
-                "ongoing": recovered is None and latest_ok is False,
-                "duration": format_duration(end - started),
-                "failed_checks": failed,
-                "error": error,
             }
         )
 
@@ -206,9 +213,49 @@ def build_page(data, now):
     return {
         "sites": sites,
         "summary": summarize(sites, now),
-        "incidents": incidents,
+        "incidents": outages,
+        "isolated": isolated,
         "gaps": gaps,
     }
+
+
+def explain(error, status_code):
+    """Turn a technical error into words a citizen understands."""
+    if status_code is not None:
+        if status_code >= 500:
+            return (
+                f"o servidor do site respondeu com erro interno (código {status_code})"
+            )
+        if status_code in (401, 403):
+            return f"o site recusou o acesso (código {status_code})"
+        if status_code == 404:
+            return "o endereço não foi encontrado no site (código 404)"
+        if status_code == 429:
+            return "o site pediu para diminuir o ritmo de acessos (código 429)"
+        if status_code >= 400:
+            return f"o site recusou o pedido (código {status_code})"
+    if not error:
+        return None
+    kind, _, detail = error.partition(":")
+    detail = detail.lower()
+    seconds = TIMEOUT_SECONDS
+    if kind == "ConnectTimeout":
+        return f"o site não aceitou a conexão em {seconds} segundos"
+    if kind in ("ReadTimeout", "WriteTimeout", "PoolTimeout"):
+        return f"o site aceitou a conexão, mas não respondeu em {seconds} segundos"
+    if "certificate" in detail or "ssl" in detail:
+        return "o certificado de segurança (HTTPS) do site é inválido"
+    if kind == "ConnectError" and any(
+        w in detail for w in ("name", "resolve", "not known", "nodename")
+    ):
+        return "o endereço do site não foi encontrado (falha de DNS)"
+    if kind == "ConnectError":
+        return "o site recusou a conexão"
+    if kind in ("RemoteProtocolError", "ReadError"):
+        return "o site fechou a conexão no meio da resposta"
+    if kind == "TooManyRedirects":
+        return "o site ficou redirecionando sem parar"
+    return "o site falhou por um motivo técnico"
 
 
 def summarize(sites, now):
@@ -223,7 +270,8 @@ def summarize(sites, now):
             "detail": f"A última verificação foi em {local_time(last)}. "
             "O estado abaixo pode estar desatualizado.",
         }
-    down = [s for s in sites if s["state"] == "down"]
+    down = [s for s in sites if s["state"] == "down" and s["confirmed"]]
+    maybe = [s for s in sites if s["state"] == "down" and not s["confirmed"]]
     slow = [s for s in sites if s["state"] == "slow"]
     if down:
         headline = (
@@ -232,6 +280,14 @@ def summarize(sites, now):
             else f"{len(down)} de {len(sites)} serviços estão fora do ar."
         )
         return {"state": "down", "headline": headline}
+    if maybe:
+        names = " e ".join(s["name"] for s in maybe[:2])
+        return {
+            "state": "slow",
+            "headline": f"{names} pode estar fora do ar.",
+            "detail": "Uma verificação falhou. Confirmamos na próxima, "
+            "em até 5 minutos.",
+        }
     if slow:
         headline = (
             f"{slow[0]['name']} está lento."
@@ -278,6 +334,10 @@ def local_time(dt):
     return dt.astimezone(BRASILIA).strftime("%d/%m às %H:%M")
 
 
+def pt_seconds(ms):
+    return f"{ms / 1000:.2f}".replace(".", ",") + " s"
+
+
 def pt_percent(value):
     if value is None:
         return "sem dados"
@@ -287,6 +347,7 @@ def pt_percent(value):
 
 templates.env.filters["local_time"] = local_time
 templates.env.filters["pt_percent"] = pt_percent
+templates.env.filters["pt_seconds"] = pt_seconds
 
 
 @app.get("/")
@@ -303,7 +364,7 @@ def api_status():
 @app.get("/api/incidents")
 def api_incidents():
     data = page_data()
-    return {"incidents": data["incidents"], "gaps": data["gaps"]}
+    return {k: data[k] for k in ("incidents", "isolated", "gaps")}
 
 
 @app.get("/healthz")

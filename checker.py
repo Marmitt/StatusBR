@@ -13,7 +13,9 @@ from sites import SITES
 TIMEOUT_SECONDS = 10
 # Politeness rule: never check a site more often than every 5 minutes.
 INTERVAL_SECONDS = 300
-HEADERS = {"User-Agent": "govwatch/0.1 (public uptime monitor)"}
+HEADERS = {
+    "User-Agent": "StatusBR/0.1 (public uptime monitor; github.com/Marmitt/StatusBR)"
+}
 
 
 def check(url):

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import app as webapp
 
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
+FIVE = timedelta(minutes=5)
 
 
 def site(name, state, **extra):
@@ -17,6 +18,8 @@ def site(name, state, **extra):
         "status_code": 200 if state != "down" else None,
         "response_ms": 100,
         "error": None,
+        "reason": None,
+        "confirmed": True,
         "checked_at": NOW,
         "uptime_24h": 100.0,
         "uptime_30d": 100.0,
@@ -25,12 +28,13 @@ def site(name, state, **extra):
     return base | extra
 
 
-def page(sites=(), incidents=(), gaps=()):
+def page(sites=(), incidents=(), gaps=(), isolated=()):
     sites = list(sites)
     return {
         "sites": sites,
         "summary": webapp.summarize(sites, NOW),
         "incidents": list(incidents),
+        "isolated": list(isolated),
         "gaps": list(gaps),
     }
 
@@ -108,20 +112,16 @@ def test_percent_in_portuguese():
 def test_build_page_marks_ongoing_and_finished_outages():
     url = "https://www.correios.com.br"
     started = NOW - timedelta(minutes=30)
+    two_days = NOW - timedelta(days=2)
+    three_days = NOW - timedelta(days=3)
     data = {
         "latest": [(url, False, None, 10000, "ConnectTimeout", NOW)],
         "uptime": [(url, 10, 4, 10, 4)],
         "daily": [(url, NOW.date(), 10, 4)],
         "incidents": [
-            (url, started, NOW, 6, "ConnectTimeout", None),
-            (
-                url,
-                NOW - timedelta(days=2),
-                NOW - timedelta(days=2),
-                3,
-                "x",
-                NOW - timedelta(days=2) + timedelta(minutes=15),
-            ),
+            (url, started, NOW, 6, "ConnectTimeout: timed out", None, None),
+            (url, two_days, two_days, 3, None, 503, two_days + timedelta(minutes=15)),
+            (url, three_days, three_days, 1, "ReadTimeout: x", None, three_days + FIVE),
         ],
         "gaps": [(NOW - timedelta(hours=5), NOW - timedelta(hours=3))],
     }
@@ -133,7 +133,12 @@ def test_build_page_marks_ongoing_and_finished_outages():
     assert past["duration"] == "15 min"
     assert result["gaps"][0]["duration"] == "2 h 00 min"
     assert result["sites"][0]["name"] == "Correios"
+    assert result["sites"][0]["confirmed"] is True
     assert result["summary"]["state"] == "down"
+    assert "10 segundos" in current["reason"]
+    assert "503" in past["reason"]
+    [blip] = result["isolated"]
+    assert blip["failed_checks"] == 1
 
 
 def test_cache_limits_database_load(monkeypatch):
@@ -196,8 +201,69 @@ def test_page_renders_empty_and_full(client):
 def test_json_endpoints(client):
     c = client(page([site("a", "up")]))
     assert c.get("/api/status").json()[0]["name"] == "a"
-    assert c.get("/api/incidents").json() == {"incidents": [], "gaps": []}
+    assert c.get("/api/incidents").json() == {
+        "incidents": [],
+        "isolated": [],
+        "gaps": [],
+    }
 
 
 def test_healthz(client):
     assert client(page()).get("/healthz").json() == {"status": "ok"}
+
+
+def test_one_failed_check_is_not_yet_a_red_alarm():
+    blip = site("Correios", "down", confirmed=False)
+    summary = webapp.summarize([blip, site("b", "up")], NOW)
+    assert summary["state"] == "slow"
+    assert "pode estar fora do ar" in summary["headline"]
+
+
+def test_unconfirmed_down_from_data():
+    url = "https://www.correios.com.br"
+    data = {
+        "latest": [(url, False, None, 10000, "ConnectTimeout: x", NOW)],
+        "uptime": [(url, 2, 1, 2, 1)],
+        "daily": [],
+        "incidents": [(url, NOW, NOW, 1, "ConnectTimeout: x", None, None)],
+        "gaps": [],
+    }
+    result = webapp.build_page(data, NOW)
+    assert result["sites"][0]["confirmed"] is False
+    assert result["isolated"][0]["ongoing"] is True
+    assert result["summary"]["state"] == "slow"
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "words"),
+    [
+        (None, 503, "erro interno (código 503)"),
+        (None, 404, "não foi encontrado"),
+        (None, 403, "recusou o acesso"),
+        (None, 429, "diminuir o ritmo"),
+        ("ConnectTimeout: timed out", None, "não aceitou a conexão"),
+        ("ReadTimeout: slow", None, "não respondeu"),
+        ("ConnectError: [Errno 8] nodename nor servname provided", None, "DNS"),
+        ("ConnectError: [Errno 61] Connection refused", None, "recusou a conexão"),
+        ("ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED]", None, "certificado"),
+        ("RemoteProtocolError: closed", None, "fechou a conexão"),
+        ("SomethingNew: ???", None, "motivo técnico"),
+    ],
+)
+def test_explain_in_plain_words(error, status, words):
+    assert words in webapp.explain(error, status)
+
+
+def test_explain_nothing_when_fine():
+    assert webapp.explain(None, None) is None
+
+
+def test_seconds_in_portuguese():
+    assert webapp.pt_seconds(351) == "0,35 s"
+    assert webapp.pt_seconds(10031) == "10,03 s"
+
+
+def test_brand_and_no_status_code_when_up(client):
+    html = client(page([site("a", "up")])).get("/").text
+    assert "StatusBR" in html
+    assert "código 200" not in html

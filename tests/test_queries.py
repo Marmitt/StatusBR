@@ -24,8 +24,8 @@ def conn():
         c = psycopg.connect(
             host=os.environ.get("POSTGRES_HOST", "localhost"),
             port=os.environ.get("POSTGRES_PORT", "5433"),
-            dbname=os.environ.get("POSTGRES_DB", "govwatch"),
-            user=os.environ.get("POSTGRES_USER", "govwatch"),
+            dbname=os.environ.get("POSTGRES_DB", "statusbr"),
+            user=os.environ.get("POSTGRES_USER", "statusbr"),
             password=os.environ.get("POSTGRES_PASSWORD", ""),
             connect_timeout=3,
         )
@@ -57,15 +57,17 @@ def test_two_failures_in_a_row_are_one_outage(conn):
     insert(conn, [(0, True), (5, False), (10, False), (15, False), (20, True)])
     incidents = ours(webapp.fetch_all(conn)["incidents"])
     assert len(incidents) == 1
-    url, started, last_failed, failed, error, recovered = incidents[0]
+    url, started, last_failed, failed, error, status, recovered = incidents[0]
     assert failed == 3
     assert error == "ConnectTimeout"
     assert recovered - started == timedelta(minutes=15)
 
 
-def test_a_single_failure_is_not_an_outage(conn):
+def test_a_single_failure_is_a_streak_of_one(conn):
+    """The SQL returns it; build_page lists it as isolated, not as an outage."""
     insert(conn, [(0, True), (5, False), (10, True)])
-    assert ours(webapp.fetch_all(conn)["incidents"]) == []
+    [streak] = ours(webapp.fetch_all(conn)["incidents"])
+    assert streak[3] == 1
 
 
 def test_separate_streaks_are_separate_outages(conn):
