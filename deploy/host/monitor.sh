@@ -8,7 +8,8 @@
 set -uo pipefail
 REGION=sa-east-1
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
-cd /opt/statusbr
+# No set -e here, so stop explicitly: in the wrong folder every number is wrong.
+cd /opt/statusbr || exit 1
 SITE_HOST=$(grep '^SITE_HOST=' .env | cut -d= -f2)
 
 # Minutes since the newest check; 999 if the database does not answer.
