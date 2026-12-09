@@ -263,7 +263,7 @@ def test_seconds_in_portuguese():
     assert webapp.pt_seconds(10031) == "10,03 s"
 
 
-def test_brand_and_no_status_code_when_up(client):
+def test_name_in_title_and_no_status_code_when_up(client):
     html = client(page([site("a", "up")])).get("/").text
-    assert "StatusBR" in html
+    assert "<title>StatusBR" in html
     assert "código 200" not in html

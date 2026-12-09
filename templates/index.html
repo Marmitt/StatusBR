@@ -37,7 +37,6 @@
       letter-spacing: -0.02em;
       text-wrap: balance;
     }
-    .marca { display: inline-block; margin-bottom: 1.25rem; font: 700 1.25rem/1 var(--titulo); text-decoration: none; }
     .apoio { margin: 1.5rem 0 0; max-width: 34rem; font-size: 1.125rem; }
 
     main { padding: 0 1.25rem; }
@@ -98,7 +97,6 @@
 <body>
   <header class="resposta {{ summary.state }}">
     <div class="miolo">
-      <a class="marca" href="/">StatusBR</a>
       <h1>{{ summary.headline }}</h1>
       <p class="apoio">
         {% if summary.detail %}{{ summary.detail }}{% else %}
