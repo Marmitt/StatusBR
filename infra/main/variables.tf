@@ -37,6 +37,19 @@ variable "github_oidc_subject_prefix" {
   default = "repo:Marmitt@26420432/StatusBR@1488829446"
 }
 
+variable "alert_email" {
+  type        = string
+  description = "Where alarm emails go. Set in terraform.tfvars (git-ignored), never in the repo."
+  default     = ""
+  sensitive   = true
+}
+
+variable "allow_destroying_backups" {
+  type        = bool
+  description = "Set true only for the final shutdown, after copying the backups to the laptop"
+  default     = false
+}
+
 variable "vpc_cidr" {
   type    = string
   default = "10.20.0.0/16"

@@ -58,3 +58,6 @@ set -x
 
 retry docker compose -f docker-compose.yml -f docker-compose.prod.yml build --pull
 retry docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+# Scheduled jobs: nightly backup to S3 and health metrics for the alarms.
+bash deploy/host/setup.sh

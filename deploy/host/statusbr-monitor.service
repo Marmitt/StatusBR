@@ -1,0 +1,10 @@
+[Unit]
+Description=StatusBR: publish health metrics to CloudWatch
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/statusbr/deploy/host/monitor.sh
+Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=2min
+PrivateTmp=yes

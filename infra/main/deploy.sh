@@ -24,6 +24,8 @@ if $COMPOSE build --pull --quiet && $COMPOSE up -d --wait --wait-timeout 180; th
   $COMPOSE ps
   # Old images would slowly fill the 12 GB disk.
   docker image prune -f > /dev/null
+  # The server's scheduled jobs (backup, health metrics) come from the repo too.
+  bash deploy/host/setup.sh
   echo "deployed $COMMIT"
 else
   echo "new version is not healthy: rolling back to $PREVIOUS" >&2

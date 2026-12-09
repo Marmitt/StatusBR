@@ -107,6 +107,11 @@ jobs:
         # setting names). Any new finding fails the build.
         run: git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
 
+      - name: Shell scripts (ShellCheck)
+        # These scripts run as root on the server: catch unquoted variables,
+        # ignored errors and similar bash mistakes before they get there.
+        run: shellcheck --severity=warning deploy/*.sh deploy/host/*.sh infra/main/deploy.sh db/init/*.sh
+
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.17.3

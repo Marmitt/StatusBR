@@ -1,0 +1,12 @@
+[Unit]
+Description=StatusBR: back up the database to S3
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Root, because it uses docker (docker access is root-equivalent anyway).
+ExecStart=/bin/bash /opt/statusbr/deploy/host/backup.sh
+Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=15min
+PrivateTmp=yes

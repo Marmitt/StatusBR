@@ -44,6 +44,23 @@ resource "aws_iam_role_policy" "server" {
         NotResource = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter/statusbr/*"
       },
       {
+        # Add new backups only. No List, Get or Delete: a break-in on the
+        # server cannot read old backups or wipe them.
+        Sid      = "AddBackupsOnly"
+        Effect   = "Allow"
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.backups.arn}/backups/*"
+      },
+      {
+        # PutMetricData has no resource-level permission; the condition keeps
+        # the server to its own namespace.
+        Sid       = "PublishOwnHealthMetrics"
+        Effect    = "Allow"
+        Action    = "cloudwatch:PutMetricData"
+        Resource  = "*"
+        Condition = { StringEquals = { "cloudwatch:namespace" = "StatusBR" } }
+      },
+      {
         Sid       = "DecryptViaSsmOnly"
         Effect    = "Allow"
         Action    = "kms:Decrypt"

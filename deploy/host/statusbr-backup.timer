@@ -1,0 +1,11 @@
+[Unit]
+Description=StatusBR: nightly database backup (03:00 Brasília)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+RandomizedDelaySec=15min
+# If the server was off at 06:00, run as soon as it is back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
