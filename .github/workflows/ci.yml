@@ -108,10 +108,14 @@ jobs:
           terraform_wrapper: false
 
       - name: Terraform format and validate
+        # The lock file pins provider versions and the registry's zip checksums
+        # (zh:) for every platform; init verifies the Linux download against
+        # them. -lockfile=readonly cannot be used: the unpacked-package hash
+        # (h1:) is only recorded for the Mac that created the lock file.
         run: |
           terraform fmt -check -recursive infra
           for stack in infra/bootstrap infra/main; do
-            terraform -chdir="$stack" init -backend=false -input=false -lockfile=readonly > /dev/null
+            terraform -chdir="$stack" init -backend=false -input=false > /dev/null
             terraform -chdir="$stack" validate
           done
 
