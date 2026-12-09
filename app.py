@@ -1,3 +1,6 @@
+import threading
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -16,7 +19,12 @@ templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 SLOW_MS = 2000  # above this, a site that answers is shown as "slow"
-HISTORY = 36  # last 36 checks = 3 hours at one check every 5 minutes
+STALE_AFTER = timedelta(minutes=15)  # 3 missed runs: the monitor itself is stopped
+GAP_AFTER = timedelta(minutes=15)  # same rule for past periods without data
+DAYS = 90  # daily bars
+INCIDENT_DAYS = 30  # outage list
+CONFIRM_FAILURES = 2  # one failed check could be our own network; two is an outage
+CACHE_SECONDS = 30  # many visitors, at most one set of queries every 30 s
 
 LATEST = """
     SELECT DISTINCT ON (url) url, ok, status_code, response_ms, error, checked_at
@@ -24,25 +32,82 @@ LATEST = """
     ORDER BY url, checked_at DESC
 """
 
-LAST_24H = """
+UPTIME = """
     SELECT url,
-           count(*)                     AS total,
-           count(*) FILTER (WHERE ok)   AS up,
-           round(avg(response_ms))::int AS avg_ms
+           count(*) FILTER (WHERE checked_at > now() - interval '24 hours'),
+           count(*) FILTER (WHERE ok AND checked_at > now() - interval '24 hours'),
+           count(*),
+           count(*) FILTER (WHERE ok)
     FROM checks
-    WHERE checked_at > now() - interval '24 hours'
+    WHERE checked_at > now() - interval '30 days'
     GROUP BY url
 """
 
-RECENT = """
-    SELECT url, ok, response_ms FROM (
-        SELECT url, ok, response_ms, checked_at,
-               row_number() OVER (PARTITION BY url ORDER BY checked_at DESC) AS rn
-        FROM checks
-    ) t
-    WHERE rn <= %s
-    ORDER BY url, checked_at
+DAILY = """
+    SELECT url,
+           (checked_at AT TIME ZONE 'America/Sao_Paulo')::date AS day,
+           count(*),
+           count(*) FILTER (WHERE ok)
+    FROM checks
+    WHERE checked_at > now() - make_interval(days => %(days)s)
+    GROUP BY 1, 2
 """
+
+# "Gaps and islands": consecutive failed checks of one site form one outage.
+# Subtracting two row numbers gives the same value for every row of a streak.
+INCIDENTS = """
+    WITH ordered AS (
+        SELECT url, ok, checked_at, error,
+               row_number() OVER (PARTITION BY url ORDER BY checked_at)
+             - row_number() OVER (PARTITION BY url, ok ORDER BY checked_at) AS streak
+        FROM checks
+        WHERE checked_at > now() - make_interval(days => %(days)s)
+    ),
+    failures AS (
+        SELECT url,
+               min(checked_at) AS started_at,
+               max(checked_at) AS last_failed_at,
+               count(*) AS failed_checks,
+               (array_agg(error ORDER BY checked_at))[1] AS first_error
+        FROM ordered
+        WHERE NOT ok
+        GROUP BY url, streak
+    )
+    SELECT f.url, f.started_at, f.last_failed_at, f.failed_checks, f.first_error,
+           (SELECT min(c.checked_at) FROM checks c
+            WHERE c.url = f.url AND c.ok AND c.checked_at > f.last_failed_at)
+    FROM failures f
+    WHERE f.failed_checks >= %(confirm)s
+    ORDER BY f.started_at DESC
+    LIMIT 20
+"""
+
+# Periods where the monitor itself recorded nothing (laptop asleep, crash...).
+GAPS = """
+    SELECT prev_at, checked_at FROM (
+        SELECT checked_at, lag(checked_at) OVER (ORDER BY checked_at) AS prev_at
+        FROM checks
+        WHERE checked_at > now() - make_interval(days => %(days)s)
+    ) t
+    WHERE checked_at - prev_at > %(gap)s
+    ORDER BY checked_at DESC
+    LIMIT 10
+"""
+
+
+def fetch_all(conn):
+    """Every query the page needs. Takes a connection so tests can pass theirs."""
+    return {
+        "latest": conn.execute(LATEST).fetchall(),
+        "uptime": conn.execute(UPTIME).fetchall(),
+        "daily": conn.execute(DAILY, {"days": DAYS}).fetchall(),
+        "incidents": conn.execute(
+            INCIDENTS, {"days": INCIDENT_DAYS, "confirm": CONFIRM_FAILURES}
+        ).fetchall(),
+        "gaps": conn.execute(
+            GAPS, {"days": INCIDENT_DAYS, "gap": GAP_AFTER}
+        ).fetchall(),
+    }
 
 
 def state_of(ok, response_ms):
@@ -51,15 +116,47 @@ def state_of(ok, response_ms):
     return "slow" if response_ms > SLOW_MS else "up"
 
 
-def load_status():
-    with connect("WEB_USER", "WEB_PASSWORD") as conn:
-        latest = {r[0]: r for r in conn.execute(LATEST).fetchall()}
-        stats = {r[0]: r for r in conn.execute(LAST_24H).fetchall()}
-        recent = conn.execute(RECENT, (HISTORY,)).fetchall()
+def percent(up, total):
+    return round(100 * up / total, 2) if total else None
 
-    history = {}
-    for url, ok, response_ms in recent:
-        history.setdefault(url, []).append(state_of(ok, response_ms))
+
+def day_state(pct):
+    if pct is None:
+        return "none"
+    if pct == 100:
+        return "up"
+    return "partial" if pct >= 95 else "down"
+
+
+def day_bars(counts, today, days=DAYS):
+    """One entry per day, oldest first. Days without data are kept, not hidden."""
+    bars = []
+    for i in range(days - 1, -1, -1):
+        day = today - timedelta(days=i)
+        total, up = counts.get(day, (0, 0))
+        pct = percent(up, total)
+        bars.append({"day": day, "pct": pct, "state": day_state(pct)})
+    return bars
+
+
+def format_duration(delta):
+    minutes = max(1, round(delta.total_seconds() / 60))
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours} h {minutes:02d} min"
+    days, hours = divmod(hours, 24)
+    return f"{days} d {hours} h"
+
+
+def build_page(data, now):
+    latest = {r[0]: r for r in data["latest"]}
+    uptime = {r[0]: r for r in data["uptime"]}
+    daily = {}
+    for url, day, total, up in data["daily"]:
+        daily.setdefault(url, {})[day] = (total, up)
+    today = now.astimezone(BRASILIA).date()
 
     # Sites we monitor first, in our order; then any other url found in the data.
     urls = [s["url"] for s in SITES] + [u for u in latest if u not in NAMES]
@@ -68,7 +165,7 @@ def load_status():
         if url not in latest:
             continue
         _, ok, status_code, response_ms, error, checked_at = latest[url]
-        _, total, up, avg_ms = stats.get(url, (url, 0, 0, None))
+        _, total_24h, up_24h, total_30d, up_30d = uptime.get(url, (url, 0, 0, 0, 0))
         sites.append(
             {
                 "name": NAMES.get(url, url),
@@ -79,37 +176,90 @@ def load_status():
                 "response_ms": response_ms,
                 "error": error,
                 "checked_at": checked_at,
-                "uptime_24h": round(100 * up / total, 1) if total else None,
-                "avg_ms_24h": avg_ms,
-                "history": history.get(url, []),
+                "uptime_24h": percent(up_24h, total_24h),
+                "uptime_30d": percent(up_30d, total_30d),
+                "days": day_bars(daily.get(url, {}), today),
             }
         )
-    return sites
+
+    incidents = []
+    for url, started, _last_failed, failed, error, recovered in data["incidents"]:
+        end = recovered or now
+        latest_ok = latest[url][1] if url in latest else None
+        incidents.append(
+            {
+                "name": NAMES.get(url, url),
+                "url": url,
+                "started_at": started,
+                "recovered_at": recovered,
+                "ongoing": recovered is None and latest_ok is False,
+                "duration": format_duration(end - started),
+                "failed_checks": failed,
+                "error": error,
+            }
+        )
+
+    gaps = [
+        {"from": prev, "to": nxt, "duration": format_duration(nxt - prev)}
+        for prev, nxt in data["gaps"]
+    ]
+    return {
+        "sites": sites,
+        "summary": summarize(sites, now),
+        "incidents": incidents,
+        "gaps": gaps,
+    }
 
 
-def summarize(sites):
-    """One sentence that answers 'is it just me?'."""
+def summarize(sites, now):
+    """One sentence that answers 'is it just me?', and says so when we don't know."""
     if not sites:
         return {"state": "none", "headline": "Ainda sem verificações."}
+    last = max(s["checked_at"] for s in sites)
+    if now - last > STALE_AFTER:
+        return {
+            "state": "stale",
+            "headline": "Monitor parado.",
+            "detail": f"A última verificação foi em {local_time(last)}. "
+            "O estado abaixo pode estar desatualizado.",
+        }
     down = [s for s in sites if s["state"] == "down"]
     slow = [s for s in sites if s["state"] == "slow"]
     if down:
-        n = len(down)
         headline = (
             f"{down[0]['name']} está fora do ar."
-            if n == 1
-            else f"{n} de {len(sites)} serviços estão fora do ar."
+            if len(down) == 1
+            else f"{len(down)} de {len(sites)} serviços estão fora do ar."
         )
         return {"state": "down", "headline": headline}
     if slow:
-        n = len(slow)
         headline = (
             f"{slow[0]['name']} está lento."
-            if n == 1
-            else f"{n} de {len(sites)} serviços estão lentos."
+            if len(slow) == 1
+            else f"{len(slow)} de {len(sites)} serviços estão lentos."
         )
         return {"state": "slow", "headline": headline}
     return {"state": "up", "headline": "Tudo no ar."}
+
+
+def load():
+    with connect("WEB_USER", "WEB_PASSWORD") as conn:
+        data = fetch_all(conn)
+    return build_page(data, datetime.now(UTC))
+
+
+_cache = {"at": None, "value": None}
+_cache_lock = threading.Lock()
+
+
+def page_data():
+    # The lock also means a burst of visitors triggers one database load, not many.
+    with _cache_lock:
+        fresh = _cache["at"] and time.monotonic() - _cache["at"] < CACHE_SECONDS
+        if not fresh:
+            _cache["value"] = load()
+            _cache["at"] = time.monotonic()
+        return _cache["value"]
 
 
 @app.middleware("http")
@@ -128,24 +278,32 @@ def local_time(dt):
     return dt.astimezone(BRASILIA).strftime("%d/%m às %H:%M")
 
 
+def pt_percent(value):
+    if value is None:
+        return "sem dados"
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
+    return text.replace(".", ",") + "%"
+
+
 templates.env.filters["local_time"] = local_time
+templates.env.filters["pt_percent"] = pt_percent
 
 
 @app.get("/")
 def index(request: Request):
-    sites = load_status()
-    updated = max((s["checked_at"] for s in sites), default=None)
-    return templates.TemplateResponse(
-        request,
-        "index.html",
-        {"sites": sites, "summary": summarize(sites), "updated": updated},
-    )
+    return templates.TemplateResponse(request, "index.html", page_data())
 
 
 @app.get("/api/status")
 def api_status():
-    # Returning the list lets FastAPI convert datetimes to JSON.
-    return load_status()
+    # Returning plain data lets FastAPI convert dates to JSON.
+    return page_data()["sites"]
+
+
+@app.get("/api/incidents")
+def api_incidents():
+    data = page_data()
+    return {"incidents": data["incidents"], "gaps": data["gaps"]}
 
 
 @app.get("/healthz")

@@ -30,6 +30,7 @@ def test_ok_means_status_below_400(monkeypatch, status, expected_ok):
     assert result["ok"] is expected_ok
     assert result["status_code"] == status
     assert result["error"] is None
+    assert result["checked_at"].tzinfo is not None
 
 
 @pytest.mark.parametrize(

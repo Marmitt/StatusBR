@@ -11,6 +11,7 @@
       --tinta: #1b2430;
       --tinta-suave: #4b5560;
       --regua: #c3c8cd;
+      --vazio: #cdd2d7;
       --no-ar: #0f6b3f;
       --lento: #f2b134;
       --fora: #b3261e;
@@ -18,21 +19,17 @@
       --titulo: "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--fundo);
-      color: var(--tinta);
-      font: 1rem/1.5 var(--sans);
-    }
+    body { margin: 0; background: var(--fundo); color: var(--tinta); font: 1rem/1.5 var(--sans); }
     a { color: inherit; }
     a:focus-visible { outline: 3px solid var(--tinta); outline-offset: 3px; }
 
     /* The one bold element: the whole top band takes the colour of the answer. */
     .resposta { padding: clamp(2rem, 6vw, 4.5rem) 1.25rem clamp(2rem, 5vw, 3.5rem); }
-    .resposta.up   { background: var(--no-ar); color: #fff; }
-    .resposta.slow { background: var(--lento); color: #231800; }
-    .resposta.down { background: var(--fora);  color: #fff; }
-    .resposta.none { background: var(--tinta-suave); color: #fff; }
+    .resposta.up    { background: var(--no-ar); color: #fff; }
+    .resposta.slow  { background: var(--lento); color: #231800; }
+    .resposta.down  { background: var(--fora);  color: #fff; }
+    .resposta.stale,
+    .resposta.none  { background: var(--tinta-suave); color: #fff; }
     .miolo { max-width: 60rem; margin: 0 auto; }
     h1 {
       margin: 0;
@@ -43,13 +40,16 @@
     .apoio { margin: 1.5rem 0 0; max-width: 34rem; font-size: 1.125rem; }
 
     main { padding: 0 1.25rem; }
-    .lista { list-style: none; margin: 2rem auto 0; padding: 0; max-width: 60rem; }
+    .bloco { max-width: 60rem; margin: 2rem auto 0; }
+    h2.secao { font: 700 1.75rem/1.1 var(--titulo); margin: 3rem 0 0.75rem; }
+    .lista { list-style: none; margin: 0; padding: 0; }
+
     .linha {
       display: grid;
-      grid-template-columns: minmax(0, 1.4fr) auto 6.5rem 7.5rem;
-      gap: 0.5rem 1.5rem;
-      align-items: center;
-      padding: 1.1rem 0;
+      grid-template-columns: minmax(0, 1fr) 6.5rem 7.5rem;
+      gap: 0.75rem 1.5rem;
+      align-items: start;
+      padding: 1.1rem 0 1.25rem;
       border-top: 1px solid var(--regua);
     }
     .linha:last-child { border-bottom: 1px solid var(--regua); }
@@ -60,29 +60,35 @@
     .estado.slow { color: #8a5a00; }
     .estado.down { color: var(--fora); }
     .estado .texto { color: var(--tinta); }
-    .erro { grid-column: 1 / -1; margin: 0; color: var(--tinta-suave); font-size: 0.875rem; overflow-wrap: anywhere; }
+    .erro { margin: 0.25rem 0 0; color: var(--tinta-suave); font-size: 0.875rem; overflow-wrap: anywhere; }
     .num { font-variant-numeric: tabular-nums; text-align: right; }
     .num small { display: block; color: var(--tinta-suave); font-size: 0.8125rem; }
 
-    /* One bar per check, oldest on the left. */
-    .barras { display: flex; align-items: flex-end; gap: 2px; height: 1.75rem; }
-    .barras i { display: block; width: 5px; height: 100%; background: var(--no-ar); }
-    .barras i.slow { background: var(--lento); }
-    .barras i.down { background: var(--fora); }
+    /* One bar per day, oldest on the left. Empty days stay visible as grey. */
+    .dias { grid-column: 1 / -1; }
+    .barras { display: flex; gap: 2px; height: 2rem; }
+    .barras i { flex: 1 1 0; min-width: 2px; background: var(--vazio); }
+    .barras i.up      { background: var(--no-ar); }
+    .barras i.partial { background: var(--lento); }
+    .barras i.down    { background: var(--fora); }
+    .escala { display: flex; justify-content: space-between; color: var(--tinta-suave); font-size: 0.8125rem; margin-top: 0.25rem; }
 
-    footer { max-width: 60rem; margin: 2.5rem auto 3rem; padding: 0 1.25rem; color: var(--tinta-suave); font-size: 0.9375rem; }
-    footer p { margin: 0 0 0.75rem; max-width: 40rem; }
+    .ocorrencias { list-style: none; margin: 0; padding: 0; }
+    .ocorrencias li { padding: 0.85rem 0; border-top: 1px solid var(--regua); max-width: 46rem; }
+    .ocorrencias li:last-child { border-bottom: 1px solid var(--regua); }
+    .ocorrencias .agora { color: var(--fora); font-weight: 650; }
+    .nota { color: var(--tinta-suave); font-size: 0.9375rem; max-width: 40rem; }
 
+    footer { max-width: 60rem; margin: 3rem auto; padding: 0 1.25rem; color: var(--tinta-suave); font-size: 0.9375rem; }
+    footer p { margin: 0 0 0.75rem; max-width: 42rem; }
     .links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
-
-    .vazio { padding: 2rem 0; border-top: 1px solid var(--regua); border-bottom: 1px solid var(--regua); }
 
     @media (max-width: 42rem) {
       .linha { grid-template-columns: 1fr auto; }
-      .barras { grid-column: 1 / -1; order: 3; }
-      .linha .num { text-align: left; }
-      .linha .num.resp { order: 4; }
-      .linha .num.disp { order: 5; text-align: right; }
+      .linha .resp { display: none; }
+      /* 90 bars do not fit a phone: show the last 30 days. */
+      .barras i:nth-child(-n+60) { display: none; }
+      .escala .longe { visibility: hidden; }
     }
   </style>
 </head>
@@ -91,56 +97,88 @@
     <div class="miolo">
       <h1>{{ summary.headline }}</h1>
       <p class="apoio">
+        {% if summary.detail %}{{ summary.detail }}{% else %}
         Verificamos os serviços do governo federal a cada 5 minutos, de fora do governo,
-        para você saber se o problema é seu ou deles.
+        para você saber se o problema é seu ou deles.{% endif %}
       </p>
     </div>
   </header>
 
   <main>
-    {% if sites %}
-    <ul class="lista">
-      {% for s in sites %}
-      <li class="linha">
-        <div>
-          <h2 class="nome">{{ s.name }}</h2>
-          <div class="estado {{ s.state }}">
-            <span class="lampada" aria-hidden="true"></span>
-            <span class="texto">
-              {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% else %}Fora do ar{% endif %}
-              {% if s.status_code %}(código {{ s.status_code }}){% endif %}
-            </span>
+    <div class="bloco">
+      {% if sites %}
+      <ul class="lista">
+        {% for s in sites %}
+        <li class="linha">
+          <div>
+            <h2 class="nome">{{ s.name }}</h2>
+            <div class="estado {{ s.state }}">
+              <span class="lampada" aria-hidden="true"></span>
+              <span class="texto">
+                {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% else %}Fora do ar{% endif %}
+                {% if s.status_code %}(código {{ s.status_code }}){% endif %}
+              </span>
+            </div>
+            {% if s.error %}<p class="erro">{{ s.error }}</p>{% endif %}
           </div>
-        </div>
-        <div class="barras" role="img"
-             aria-label="Últimas {{ s.history|length }} verificações: {{ s.history|select('equalto', 'up')|list|length }} no ar, {{ s.history|select('equalto', 'slow')|list|length }} lentas, {{ s.history|select('equalto', 'down')|list|length }} fora do ar">
-          {% for h in s.history %}<i class="{{ h }}"></i>{% endfor %}
-        </div>
-        <div class="num resp">{{ s.response_ms }} ms<small>última resposta</small></div>
-        <div class="num disp">
-          {% if s.uptime_24h is not none %}{{ s.uptime_24h }}%{% else %}sem dados{% endif %}
-          <small>nas últimas 24 h</small>
-        </div>
-        {% if s.error %}<p class="erro">{{ s.error }}</p>{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <div class="lista vazio">
+          <div class="num resp">{{ s.response_ms }} ms<small>última resposta</small></div>
+          <div class="num">{{ s.uptime_30d|pt_percent }}<small>no ar em 30 dias</small></div>
+          <div class="dias">
+            <div class="barras" role="img"
+                 aria-label="Disponibilidade por dia nos últimos {{ s.days|length }} dias">
+              {% for d in s.days %}<i class="{{ d.state }}" title="{{ d.day.strftime('%d/%m') }}: {% if d.pct is none %}sem dados{% else %}{{ d.pct|pt_percent }} no ar{% endif %}"></i>{% endfor %}
+            </div>
+            <div class="escala"><span class="longe">{{ s.days|length }} dias atrás</span><span>hoje</span></div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
       <p>Ainda sem verificações. A primeira rodada acontece em até 5 minutos.</p>
+      {% endif %}
+
+      <h2 class="secao">Quedas nos últimos 30 dias</h2>
+      {% if incidents %}
+      <ul class="ocorrencias">
+        {% for i in incidents %}
+        <li>
+          {% if i.ongoing %}
+          <span class="agora">{{ i.name }} está fora do ar desde {{ i.started_at|local_time }}</span>
+          (há {{ i.duration }}).
+          {% else %}
+          <strong>{{ i.name }}</strong> ficou fora do ar por {{ i.duration }},
+          de {{ i.started_at|local_time }} até {{ i.recovered_at|local_time if i.recovered_at else "o fim dos dados" }}.
+          {% endif %}
+          {% if i.error %}<span class="erro">Primeiro erro: {{ i.error }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="nota">Nenhuma queda confirmada até agora. Elas aparecem aqui automaticamente.</p>
+      {% endif %}
+
+      {% if gaps %}
+      <h2 class="secao">Períodos sem dados</h2>
+      <p class="nota">O próprio monitor ficou parado nestes períodos, então não sabemos o estado dos serviços. Eles não contam como queda.</p>
+      <ul class="ocorrencias">
+        {% for g in gaps %}
+        <li>De {{ g.from|local_time }} até {{ g.to|local_time }} ({{ g.duration }}).</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
     </div>
-    {% endif %}
   </main>
 
   <footer>
-    {% if updated %}<p>Última verificação em {{ updated|local_time }} (horário de Brasília).</p>{% endif %}
     <p>
-      Projeto independente, sem ligação com o governo. Um serviço aparece como lento quando
-      demora mais de 2 segundos para responder e como fora do ar quando não responde ou
-      devolve erro.
+      Projeto independente, sem ligação com o governo. Um serviço está lento quando demora
+      mais de 2 segundos para responder, e fora do ar quando não responde ou devolve erro.
+      Uma queda só é confirmada depois de duas verificações seguidas com falha, e as
+      durações têm precisão de 5 minutos.
     </p>
     <p class="links">
       <a href="/api/status">Dados em JSON</a>
+      <a href="/api/incidents">Quedas em JSON</a>
       <a href="https://github.com/Marmitt/govwatch">Código no GitHub</a>
     </p>
   </footer>

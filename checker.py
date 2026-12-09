@@ -17,6 +17,7 @@ HEADERS = {"User-Agent": "govwatch/0.1 (public uptime monitor)"}
 
 
 def check(url):
+    checked_at = datetime.now(UTC)  # when we asked, not when we saved
     start = time.perf_counter()
     try:
         response = httpx.get(
@@ -25,6 +26,7 @@ def check(url):
         ms = round((time.perf_counter() - start) * 1000)
         return {
             "url": url,
+            "checked_at": checked_at,
             "ok": response.status_code < 400,
             "status_code": response.status_code,
             "ms": ms,
@@ -34,6 +36,7 @@ def check(url):
         ms = round((time.perf_counter() - start) * 1000)
         return {
             "url": url,
+            "checked_at": checked_at,
             "ok": False,
             "status_code": None,
             "ms": ms,
@@ -46,8 +49,8 @@ def save(results):
     with connect("CHECKER_USER", "CHECKER_PASSWORD") as conn:
         conn.cursor().executemany(
             """
-            INSERT INTO checks (url, ok, status_code, response_ms, error)
-            VALUES (%(url)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s)
+            INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error)
+            VALUES (%(url)s, %(checked_at)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s)
             """,
             results,
         )
