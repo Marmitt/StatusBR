@@ -73,6 +73,10 @@ aws ssm start-session --region sa-east-1 --target "$(terraform -chdir=infra/main
 sudo -i && cd /opt/statusbr && docker compose ps
 ```
 
+Commands sent with `aws ssm send-command` run under `sh` (dash on Ubuntu),
+not bash. Start them with a `#!/bin/bash` line if they use bash features such
+as `set -o pipefail`.
+
 ## Copy the database to the laptop
 
 The database listens on `127.0.0.1:5433` on the server only. A Systems Manager

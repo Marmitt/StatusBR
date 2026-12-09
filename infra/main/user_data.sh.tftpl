@@ -16,6 +16,11 @@ retry apt-get install -y docker.io docker-compose-v2 git unattended-upgrades
 retry snap install aws-cli --classic
 systemctl enable --now docker
 
+# No SSH by design: shells go through Systems Manager. With the service off,
+# nothing listens on port 22 even if the firewall were opened by mistake.
+systemctl disable --now ssh.socket ssh.service || true
+systemctl mask ssh.service ssh.socket
+
 # Code: public repo, read-only clone.
 if [ ! -d /opt/statusbr ]; then
   retry git clone --depth 1 ${repo_url} /opt/statusbr
