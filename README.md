@@ -27,37 +27,36 @@ up, slow or down, with their history.
 ## Architecture
 
 ```mermaid
-flowchart TB
+flowchart LR
     visitor(["Visitor"])
-    gov["5 government services"]
     me(["Me"])
+    inbox(["My inbox"])
+    gov["5 government<br/>services"]
 
     subgraph github["GitHub"]
         actions["Actions<br/>lint · test · scan"]
     end
 
     subgraph aws["AWS sa-east-1 (São Paulo)"]
-        subgraph ec2["EC2 t4g.small · Docker Compose · only ports 80 and 443 open, no SSH"]
-            caddy["Caddy<br/>HTTPS, Let's Encrypt"]
-            web["web<br/>FastAPI, read-only DB user"]
-            checker["checker<br/>every 5 min, insert-only DB user"]
+        ssm["Systems Manager<br/>deploy command"]
+        subgraph ec2["EC2 t4g.small · Docker Compose · ports 80/443 only, no SSH"]
+            caddy["Caddy<br/>HTTPS"]
+            web["web<br/>FastAPI"]
+            checker["checker<br/>every 5 min"]
             db[("Postgres 17")]
-            timers["systemd timers<br/>nightly backup · health report"]
+            timers["systemd timers"]
         end
-        ssm["Systems Manager<br/>deploy command · secrets"]
-        s3[("S3<br/>append-only backups")]
-        cw["CloudWatch<br/>4 metrics · 4 alarms"]
+        s3[("S3<br/>backups")]
+        cw["CloudWatch<br/>4 alarms"]
         sns["SNS"]
     end
 
-    visitor -->|HTTPS| caddy --> web --> db
-    checker -->|"HTTPS GET"| gov
-    checker --> db
-    timers -->|pg_dump| s3
-    timers -->|every 5 min| cw -->|alarm| sns -->|email| me
-    me -->|git push| actions
-    actions -->|"OIDC, 15-minute role"| ssm
-    ssm -->|"deploy one commit, roll back if unhealthy"| ec2
+    visitor -->|HTTPS| caddy --> web -->|read-only| db
+    checker -->|insert-only| db
+    checker -->|HTTPS| gov
+    me -->|git push| actions -->|"OIDC, 15 min"| ssm -->|"one commit,<br/>rollback"| ec2
+    timers -->|"nightly pg_dump,<br/>append-only"| s3
+    timers -->|every 5 min| cw --> sns -->|email| inbox
 ```
 
 - **Checks:** the checker asks each site once every 5 minutes (never more
