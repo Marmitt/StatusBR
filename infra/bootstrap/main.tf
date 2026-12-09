@@ -70,6 +70,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
     filter {}
     noncurrent_version_expiration { noncurrent_days = 90 }
   }
+  # An upload that dies halfway leaves invisible parts that are still billed.
+  rule {
+    id     = "abort-incomplete-uploads"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload { days_after_initiation = 7 }
+  }
 }
 
 output "state_bucket" {

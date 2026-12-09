@@ -1,10 +1,6 @@
 # Our own small network instead of the default VPC: one public subnet,
 # an internet gateway (free) and no NAT gateway (about $35/month).
 
-data "aws_availability_zones" "available" {
-  state = "available"
-}
-
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
@@ -20,7 +16,7 @@ resource "aws_internet_gateway" "main" {
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = cidrsubnet(var.vpc_cidr, 8, 1)
-  availability_zone       = data.aws_availability_zones.available.names[0]
+  availability_zone       = var.availability_zone
   map_public_ip_on_launch = true
   tags                    = { Name = "statusbr-public" }
 }
@@ -75,6 +71,7 @@ resource "aws_vpc_security_group_ingress_rule" "https" {
 # e.g. send spam on port 25.
 resource "aws_vpc_security_group_egress_rule" "https_out" {
   security_group_id = aws_security_group.web.id
+  description       = "HTTPS to the monitored sites, GitHub, Docker Hub and AWS APIs"
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
   from_port         = 443
@@ -92,6 +89,7 @@ resource "aws_vpc_security_group_egress_rule" "http_out" {
 
 resource "aws_vpc_security_group_egress_rule" "dns_udp" {
   security_group_id = aws_security_group.web.id
+  description       = "DNS to the VPC resolver only"
   cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "udp"
   from_port         = 53
@@ -100,6 +98,7 @@ resource "aws_vpc_security_group_egress_rule" "dns_udp" {
 
 resource "aws_vpc_security_group_egress_rule" "dns_tcp" {
   security_group_id = aws_security_group.web.id
+  description       = "DNS over TCP to the VPC resolver only"
   cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "tcp"
   from_port         = 53

@@ -63,6 +63,7 @@ resource "aws_iam_instance_profile" "server" {
 resource "aws_instance" "server" {
   ami                    = data.aws_ssm_parameter.ubuntu.value
   instance_type          = var.instance_type
+  ebs_optimized          = true # t4g is EBS-optimized anyway; this just says so
   subnet_id              = aws_subnet.public.id
   vpc_security_group_ids = [aws_security_group.web.id]
   iam_instance_profile   = aws_iam_instance_profile.server.name
