@@ -40,4 +40,5 @@ WEB_PASSWORD=$(param web)
 SITE_HOST=$${PUBLIC_IP//./-}.sslip.io
 ENV
 
-retry docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+retry docker compose -f docker-compose.yml -f docker-compose.prod.yml build --pull
+retry docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d

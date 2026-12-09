@@ -14,7 +14,9 @@ services:
     mem_limit: 512m
     cpus: 1.0
     pids_limit: 200
-    image: postgres:17-alpine
+    build:
+      context: ./db
+    image: statusbr-db:latest
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}

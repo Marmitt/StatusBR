@@ -4,7 +4,7 @@
 set -euo pipefail
 REGION=sa-east-1
 ID=$(terraform -chdir=infra/main output -raw instance_id)
-CMD='cd /opt/statusbr && git pull --ff-only && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build && docker compose ps'
+CMD='cd /opt/statusbr && git pull --ff-only && docker compose -f docker-compose.yml -f docker-compose.prod.yml build --pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d && docker compose ps'
 CID=$(aws ssm send-command --region "$REGION" --instance-ids "$ID" \
   --document-name AWS-RunShellScript --parameters "commands=[\"$CMD\"]" \
   --query Command.CommandId --output text)
