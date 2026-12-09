@@ -97,3 +97,32 @@ event history already records every management action.
 
 In São Paulo a t4g.small is $0.0268/hour and the x86 t3.small $0.0336, so ARM
 is 20% cheaper for the same 2 GiB. Every image used here is published for ARM.
+
+### 14. CI/CD with GitHub Actions, OIDC and a fixed deploy script
+
+Every push is linted, tested against a real Postgres built from our own image,
+and scanned (Python packages, secrets, Terraform, Dockerfiles, workflows,
+container images). A push to `main` that passes is deployed.
+
+- No AWS keys in GitHub. The deploy job gets 15-minute credentials through
+  OIDC, and AWS only accepts the token from this repo's `production`
+  environment, which GitHub only allows from `main`.
+- The deploy role can do one thing: run the `statusbr-deploy` Systems Manager
+  document on this one server. The document's only input is a commit id,
+  checked against `^[0-9a-f]{40}$`. Rejected: `AWS-RunShellScript`, which would
+  let a leaked token run any command as root.
+- The server deploys the exact commit that passed CI, not "whatever is on main
+  now", and rolls back to the previous commit if the containers are not
+  healthy.
+- Third-party actions are pinned by commit SHA; a moved tag cannot change
+  what runs.
+
+Trade-off: a solo project pushes straight to `main`, so checks run after the
+push, not before the merge. The deploy waits for them, so broken code is never
+deployed; it only reaches the repo.
+
+### 15. A fixed public IP (Elastic IP)
+
+Same price as the automatic public IP ($0.005/hour). The automatic one changes
+on every stop/start, which would change the sslip.io address and the HTTPS
+certificate, for example when moving to t4g.micro.

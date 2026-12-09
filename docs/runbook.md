@@ -42,14 +42,29 @@ docker compose logs -f checker          # one round every 5 minutes
    ```
 3. The server installs Docker, clones this repo and starts the containers by
    itself. The HTTPS certificate takes a minute or two after boot.
-4. 24 hours later, check the bill (see [Costs](#costs)).
+4. **Turn on automatic deploys** (once). The role ARN goes straight from
+   Terraform into a GitHub secret, so the account id is never printed:
+   ```bash
+   R=Marmitt/StatusBR
+   echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
+     | gh api -X PUT repos/$R/environments/production --input -
+   gh api -X POST repos/$R/environments/production/deployment-branch-policies -f name=main -f type=branch
+   terraform -chdir=infra/main output -raw github_deploy_role_arn | gh secret set AWS_DEPLOY_ROLE_ARN --env production
+   gh variable set AWS_INSTANCE_ID --body "$(terraform -chdir=infra/main output -raw instance_id)"
+   gh variable set SITE_URL --body "$(terraform -chdir=infra/main output -raw url)"
+   gh variable set DEPLOY_ENABLED --body true
+   ```
+5. 24 hours later, check the bill (see [Costs](#costs)).
 
-## Update the server to the latest commit
+## Deploy a change
 
-```bash
-git push
-./deploy/update.sh       # git pull + rebuild with --pull + restart, through Systems Manager
-```
+Push to `main`. The CI/CD workflow lints, tests and scans the commit; if
+everything passes, it deploys exactly that commit through Systems Manager. On
+the server, `infra/main/deploy.sh` rolls back to the previous commit by itself
+if the new containers are not healthy, and the workflow turns red.
+
+To deploy what is on `main` by hand: `./deploy/update.sh` (same script, same
+rollback).
 
 ## Open a shell on the server
 
@@ -108,9 +123,9 @@ been restored is not a backup.
 1. Lower container memory limits so they fit 1 GiB (db, web, checker, caddy).
 2. Set `instance_type = "t4g.micro"` and run `terraform plan`. It must say
    **update in-place**, not replace. Then `terraform apply`.
-3. A change of type stops and starts the server. A stopped server loses its
-   automatic public IP, so the sslip.io address changes unless the server has
-   an Elastic IP.
+3. A change of type stops and starts the server: a few minutes of downtime,
+   which the page will show as a gap. The Elastic IP keeps the address and the
+   certificate the same.
 
 ## Stop everything
 
