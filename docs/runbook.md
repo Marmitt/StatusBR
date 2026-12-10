@@ -37,6 +37,8 @@ docker compose logs -f checker          # one round every 5 minutes
    cp backend.hcl.example backend.hcl    # put the bucket name in it (git-ignored)
    terraform init -backend-config=backend.hcl
    terraform plan                        # read it: about 24 resources, nothing destroyed
+   # Do not save plans with -out here: a saved plan contains the state,
+   # passwords included, and this folder may be backed up or synced.
    terraform apply
    terraform output url                  # https://<ip-with-dashes>.sslip.io
    ```
