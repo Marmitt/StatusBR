@@ -61,8 +61,6 @@
     .estado.down { color: var(--fora); }
     .estado .texto { color: var(--tinta); }
     .motivo { margin: 0.35rem 0 0; font-size: 0.9375rem; max-width: 36rem; }
-    .ocorrencias .erro { display: block; margin-top: 0.2rem; }
-    .erro { margin: 0.25rem 0 0; color: var(--tinta-suave); font-size: 0.875rem; overflow-wrap: anywhere; }
     .num { font-variant-numeric: tabular-nums; text-align: right; }
     .num small { display: block; color: var(--tinta-suave); font-size: 0.8125rem; }
 
@@ -78,11 +76,10 @@
     .ocorrencias { list-style: none; margin: 0; padding: 0; }
     .ocorrencias li { padding: 0.85rem 0; border-top: 1px solid var(--regua); max-width: 46rem; }
     .ocorrencias li:last-child { border-bottom: 1px solid var(--regua); }
-    .ocorrencias .agora { color: var(--fora); font-weight: 650; }
     .nota { color: var(--tinta-suave); font-size: 0.9375rem; max-width: 40rem; }
 
-    /* Isolated failures: one closed row per site; open it for days and times. */
-    .isoladas { max-width: 46rem; border-bottom: 1px solid var(--regua); }
+    /* Outages and isolated failures: one closed row per site; open it for days and times. */
+    .grupos { max-width: 46rem; border-bottom: 1px solid var(--regua); }
     .servico { border-top: 1px solid var(--regua); }
     .servico summary {
       display: grid;
@@ -129,7 +126,12 @@
       width: 3px; margin-left: -1px;
       background: #8a5a00;
     }
+    /* Outages: a red bar from start to end (to midnight if it ended on a later day). */
+    .faixa i.queda { top: -0.125rem; bottom: -0.125rem; min-width: 3px; margin-left: 0; background: var(--fora); }
     .horas { font-variant-numeric: tabular-nums; }
+    .horas.quedas time { display: block; }
+    .junto { white-space: nowrap; }  /* a line may break between the times and the duration, not inside */
+    .num small.agora { color: var(--fora); font-weight: 650; }
     .horas .agora { color: var(--fora); font-weight: 650; }
     .dias-falha .regua-dia { padding-top: 0; font-size: 0.75rem; color: var(--tinta-suave); }
     .regua-dia > span:first-child { grid-column: 1; }
@@ -210,22 +212,33 @@
       {% endif %}
 
       <h2 class="secao">Quedas nos últimos 30 dias</h2>
-      {% if incidents %}
-      <ul class="ocorrencias">
-        {% for i in incidents %}
-        <li>
-          {% if i.ongoing %}
-          <span class="agora">{{ i.name }} está fora do ar desde {{ i.started_at|local_time }}</span>
-          (há {{ i.duration }}).
-          {% else %}
-          <strong>{{ i.name }}</strong> ficou fora do ar por {{ i.duration }},
-          de {{ i.started_at|local_time }} até {{ i.recovered_at|local_time if i.recovered_at else "o fim dos dados" }}.
-          {% endif %}
-          {% if i.reason %}Motivo: {{ i.reason }}.{% endif %}
-          {% if i.error %}<span class="erro">Detalhe técnico: {{ i.error }}</span>{% endif %}
-        </li>
+      {% if incidents_by_site %}
+      <p class="nota">Duas ou mais verificações seguidas falharam. Abra um serviço para ver os dias, os horários e quanto tempo cada queda durou.</p>
+      <div class="grupos">
+        {% for s in incidents_by_site %}
+        <details class="servico"{% if s.ongoing %} open{% endif %}>
+          <summary>
+            <span class="quem">{{ s.name }}</span>
+            <span class="num">{{ s.count }} {{ "queda" if s.count == 1 else "quedas" }}{% if s.ongoing %}<small class="agora">fora do ar agora</small>{% else %}<small>{{ s.down_for }} fora do ar</small>{% endif %}</span>
+          </summary>
+          <ul class="dias-falha">
+            {% for d in s.days %}
+            <li>
+              <span class="data">{{ d.label }}</span>
+              <span class="faixa" aria-hidden="true">{% for o in d.marks %}<i class="queda" style="left: {{ o.position }}%; width: {{ o.width }}%"></i>{% endfor %}</span>
+              <span class="horas quedas">{% for o in d.marks %}<time datetime="{{ o.iso }}" title="{{ o.reason or 'motivo desconhecido' }}{% if o.error %} ({{ o.error }}){% endif %}"{% if o.ongoing %} class="agora"{% endif %}><span class="junto">{% if o.ongoing %}{{ o.time }} até agora{% elif o.end is none %}{{ o.time }} até o fim dos dados{% elif o.same_day %}{{ o.time }}–{{ o.end }}{% else %}{{ o.time }} até {{ o.end }}{% endif %}</span> <span class="junto">({{ o.duration }})</span></time>{% endfor %}</span>
+            </li>
+            {% endfor %}
+            <li class="regua-dia" aria-hidden="true"><span></span><span class="horas-escala"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></span></li>
+          </ul>
+          <ul class="motivos">
+            {% for reason, n in s.reasons %}
+            <li><span class="vezes">{{ n }} {{ "vez" if n == 1 else "vezes" }}</span><span>{{ reason }}</span></li>
+            {% endfor %}
+          </ul>
+        </details>
         {% endfor %}
-      </ul>
+      </div>
       {% else %}
       <p class="nota">Nenhuma queda confirmada até agora. Elas aparecem aqui automaticamente.</p>
       {% endif %}
@@ -233,7 +246,7 @@
       {% if isolated_by_site %}
       <h2 class="secao">Falhas isoladas</h2>
       <p class="nota">Uma única verificação falhou e a seguinte já funcionou. Pode ter sido o site ou a rede no caminho até ele, inclusive do nosso lado, por isso não contamos como queda. Elas ainda contam na disponibilidade. Abra um serviço para ver os dias e os horários.</p>
-      <div class="isoladas">
+      <div class="grupos">
         {% for s in isolated_by_site %}
         <details class="servico">
           <summary>
@@ -244,8 +257,8 @@
             {% for d in s.days %}
             <li>
               <span class="data">{{ d.label }}</span>
-              <span class="faixa" aria-hidden="true">{% for f in d.failures %}<i style="left: {{ f.position }}%"></i>{% endfor %}</span>
-              <span class="horas">{% for f in d.failures %}<time datetime="{{ f.iso }}" title="{{ f.reason or 'motivo desconhecido' }}{% if f.error %} ({{ f.error }}){% endif %}"{% if f.ongoing %} class="agora"{% endif %}>{{ f.time }}</time>{% if f.ongoing %} (última verificação){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+              <span class="faixa" aria-hidden="true">{% for f in d.marks %}<i style="left: {{ f.position }}%"></i>{% endfor %}</span>
+              <span class="horas">{% for f in d.marks %}<time datetime="{{ f.iso }}" title="{{ f.reason or 'motivo desconhecido' }}{% if f.error %} ({{ f.error }}){% endif %}"{% if f.ongoing %} class="agora"{% endif %}>{{ f.time }}</time>{% if f.ongoing %} (última verificação){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
             </li>
             {% endfor %}
             <li class="regua-dia" aria-hidden="true"><span></span><span class="horas-escala"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></span></li>

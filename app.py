@@ -225,8 +225,9 @@ def build_page(data, now):
         "sites": sites,
         "summary": summarize(sites, now),
         "incidents": outages,
+        "incidents_by_site": group_by_site(outages, now),
         "isolated": isolated,
-        "isolated_by_site": group_isolated(isolated),
+        "isolated_by_site": group_by_site(isolated, now),
         "gaps": gaps,
     }
 
@@ -234,15 +235,24 @@ def build_page(data, now):
 WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 
 
-def group_isolated(items):
-    """One-off failures per site, then per day, so the page stays short.
+def minute_of_day(at):
+    """Where a Brasília time falls on a 0h-24h strip, in percent."""
+    return round((at.hour * 60 + at.minute) / 1440 * 100, 2)
 
-    Sites keep the order of the list above them; days are newest first; the
-    times in a day are oldest first, like the 24-hour strip they are drawn on.
+
+def group_by_site(items, now):
+    """Outages or isolated failures per site, then per day, so the page stays short.
+
+    Sites keep the order of the list above them; days are newest first; within
+    a day, oldest first, like the 24-hour strip they are drawn on. Each item is
+    filed under the day it started. Its bar on the strip runs to its end, or to
+    midnight if it ended on a later day.
     """
     by_site = {}
     for item in items:
-        at = item["started_at"].astimezone(BRASILIA)
+        start = item["started_at"].astimezone(BRASILIA)
+        end = (item["recovered_at"] or now).astimezone(BRASILIA)
+        same_day = end.date() == start.date()
         group = by_site.setdefault(
             item["url"],
             {
@@ -250,18 +260,29 @@ def group_isolated(items):
                 "url": item["url"],
                 "count": 0,
                 "last_at": item["started_at"],
+                "down_for": timedelta(0),
+                "ongoing": False,
                 "days": {},
                 "reasons": {},
             },
         )
         group["count"] += 1
         group["last_at"] = max(group["last_at"], item["started_at"])
-        group["days"].setdefault(at.date(), []).append(
+        group["down_for"] += end - start
+        group["ongoing"] = group["ongoing"] or item["ongoing"]
+        position = minute_of_day(start)
+        group["days"].setdefault(start.date(), []).append(
             {
-                "time": at.strftime("%H:%M"),
+                "time": start.strftime("%H:%M"),
+                # None while it is still down or when the data stops first.
+                "end": None
+                if item["recovered_at"] is None
+                else end.strftime("%H:%M" if same_day else "%d/%m, %H:%M"),
+                "same_day": same_day,
                 "iso": item["started_at"].isoformat(),
-                # Where the tick goes on a 0h-24h strip, in percent.
-                "position": round((at.hour * 60 + at.minute) / 1440 * 100, 2),
+                "position": position,
+                "width": round((minute_of_day(end) if same_day else 100) - position, 2),
+                "duration": item["duration"],
                 "reason": item["reason"],
                 "error": item["error"],
                 "ongoing": item["ongoing"],
@@ -273,12 +294,13 @@ def group_isolated(items):
     order = {s["url"]: i for i, s in enumerate(SITES)}
     groups = sorted(by_site.values(), key=lambda g: order.get(g["url"], len(order)))
     for group in groups:
+        group["down_for"] = format_duration(group["down_for"])
         group["days"] = [
             {
                 "label": f"{WEEKDAYS[day.weekday()]}, {day:%d/%m}",
-                "failures": sorted(failures, key=lambda f: f["time"]),
+                "marks": sorted(marks, key=lambda f: f["time"]),
             }
-            for day, failures in sorted(group["days"].items(), reverse=True)
+            for day, marks in sorted(group["days"].items(), reverse=True)
         ]
         group["reasons"] = sorted(group["reasons"].items(), key=lambda r: -r[1])
     return groups

@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -34,7 +35,9 @@ def page(sites=(), incidents=(), gaps=(), isolated=()):
         "sites": sites,
         "summary": webapp.summarize(sites, NOW),
         "incidents": list(incidents),
+        "incidents_by_site": webapp.group_by_site(incidents, NOW),
         "isolated": list(isolated),
+        "isolated_by_site": webapp.group_by_site(isolated, NOW),
         "gaps": list(gaps),
     }
 
@@ -139,6 +142,10 @@ def test_build_page_marks_ongoing_and_finished_outages():
     assert "503" in past["reason"]
     [blip] = result["isolated"]
     assert blip["failed_checks"] == 1
+    # The page groups them per site; /api/incidents keeps the flat lists.
+    [correios] = result["incidents_by_site"]
+    assert correios["count"] == 2
+    assert correios["ongoing"] is True
 
 
 def test_cache_limits_database_load(monkeypatch):
@@ -170,6 +177,7 @@ def test_error_text_from_a_remote_site_is_escaped(client):
         "duration": "5 min",
         "failed_checks": 2,
         "error": evil,
+        "reason": evil,
     }
     html = client(page([site("a", "down", error=evil)], [incident])).get("/").text
     assert evil not in html
@@ -305,8 +313,8 @@ def test_isolated_failures_are_grouped_by_site_then_day():
     today, yesterday = gov_group["days"]
     assert today["label"] == "qua, 09/12"
     assert yesterday["label"] == "ter, 08/12"
-    assert [f["time"] for f in today["failures"]] == ["09:00", "10:00"]
-    assert today["failures"][0]["position"] == 37.5  # 09:00 is 37.5% of a day
+    assert [f["time"] for f in today["marks"]] == ["09:00", "10:00"]
+    assert today["marks"][0]["position"] == 37.5  # 09:00 is 37.5% of a day
     assert gov_group["reasons"] == [
         ("o site aceitou a conexão, mas não respondeu em 10 segundos", 2),
         ("o site não aceitou a conexão em 10 segundos", 1),
@@ -320,5 +328,91 @@ def test_isolated_section_starts_closed_and_escapes_remote_text(client):
     html = html.get("/").text
     assert '<details class="servico">' in html  # closed: no "open" attribute
     assert "12:00" in html
+    assert evil not in html
+    assert "<script>" not in html
+
+
+def outage(url, start, minutes, error="ConnectTimeout: x", status=None):
+    """A confirmed outage: failed checks every 5 minutes, then a good one."""
+    end = None if minutes is None else start + timedelta(minutes=minutes)
+    last = (end or NOW) - FIVE
+    checks = max(2, round(((end or NOW) - start) / FIVE))
+    return (url, start, last, checks, error, status, end)
+
+
+def outage_data(incidents, down=()):
+    urls = {row[0] for row in incidents}
+    return {
+        "latest": [(u, u not in down, None, 100, None, NOW) for u in urls],
+        "uptime": [],
+        "daily": [],
+        "incidents": incidents,
+        "gaps": [],
+    }
+
+
+def test_outages_are_grouped_by_site_with_a_bar_as_long_as_each_outage():
+    gov, inss = webapp.SITES[0]["url"], webapp.SITES[2]["url"]
+    # NOW is 12:00 in Brasília (UTC-3).
+    data = outage_data(
+        [
+            outage(gov, NOW - timedelta(hours=6), 30),  # 06:00-06:30
+            outage(gov, NOW - timedelta(hours=3), 15, status=503),  # 09:00-09:15
+            # 22:00 the day before, until 01:00 today: filed under its first day.
+            outage(gov, NOW - timedelta(hours=14), 180),
+            outage(inss, NOW - timedelta(minutes=30), None),  # still down
+        ],
+        down={inss},
+    )
+    gov_group, inss_group = webapp.build_page(data, NOW)["incidents_by_site"]
+
+    assert gov_group["count"] == 3
+    assert gov_group["ongoing"] is False
+    assert gov_group["down_for"] == "3 h 45 min"
+    today, yesterday = gov_group["days"]
+    assert today["label"] == "qua, 09/12"
+    first, second = today["marks"]
+    assert (first["time"], first["end"], first["duration"]) == (
+        "06:00",
+        "06:30",
+        "30 min",
+    )
+    assert first["position"] == 25.0  # 06:00 is a quarter of the day
+    assert first["width"] == round(30 / 1440 * 100, 2)
+    assert second["time"] == "09:00"
+    [overnight] = yesterday["marks"]
+    assert overnight["same_day"] is False
+    assert overnight["end"] == "09/12, 01:00"
+    assert overnight["position"] + overnight["width"] == 100  # stops at midnight
+    assert gov_group["reasons"][0][1] == 2  # two timeouts, one server error
+
+    assert inss_group["ongoing"] is True
+    [[current]] = [d["marks"] for d in inss_group["days"]]
+    assert current["end"] is None
+    assert current["time"] == "11:30"
+    assert current["width"] == round(30 / 1440 * 100, 2)  # up to now
+
+
+def test_outage_section_opens_only_for_a_site_that_is_down_now(client):
+    gov, inss = webapp.SITES[0]["url"], webapp.SITES[2]["url"]
+    evil = '"><script>alert(1)</script>'
+    data = outage_data(
+        [
+            outage(gov, NOW - timedelta(hours=3), 15, error=evil),
+            outage(gov, NOW - timedelta(hours=14), 180),
+            outage(inss, NOW - timedelta(minutes=30), None),
+        ],
+        down={inss},
+    )
+    html = client(webapp.build_page(data, NOW)).get("/").text
+    quedas = html[html.index("Quedas nos últimos 30 dias") : html.index("<footer")]
+    assert quedas.count('<details class="servico">') == 1  # gov.br: closed
+    assert quedas.count('<details class="servico" open>') == 1  # INSS: down now
+    text = re.sub(r"<[^>]+>", "", quedas)
+    assert "fora do ar agora" in text
+    assert "11:30 até agora (30 min)" in text
+    assert "09:00–09:15 (15 min)" in text
+    assert "22:00 até 09/12, 01:00 (3 h 00 min)" in text
+    assert "Nenhuma queda confirmada" not in html
     assert evil not in html
     assert "<script>" not in html

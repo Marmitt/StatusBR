@@ -69,7 +69,7 @@ Every choice, what was rejected and what it costs:
 Every pull request and every push to `main` runs the first three jobs. The
 deploy runs only on `main`, and only after the other three pass.
 
-1. **Lint and test:** Ruff and 61 pytest tests, including SQL tests against a
+1. **Lint and test:** Ruff and 66 pytest tests, including SQL tests against a
    real Postgres built from the project's own image, then a smoke test of the
    running container.
 2. **Security scans:** pip-audit (Python packages), detect-secrets, ShellCheck,
