@@ -1,0 +1,13 @@
+[Unit]
+Description=StatusBR: renew the collector's 1-hour credentials every 30 minutes
+
+[Timer]
+# 10 s after the timer starts: at boot (/run is empty then) and on the deploy
+# that first installs it. Then every 30 minutes, half of the credentials' life,
+# so one failed renewal still leaves 30 minutes to recover.
+OnActiveSec=10s
+OnUnitActiveSec=30min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

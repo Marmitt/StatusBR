@@ -1,0 +1,14 @@
+[Unit]
+Description=StatusBR: short-lived queue credentials for the collector container
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/statusbr/deploy/host/collector-creds.sh
+Environment=PATH=/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=1min
+PrivateTmp=yes
+# A passing hiccup (network, STS) should not wait 30 minutes for the next try.
+Restart=on-failure
+RestartSec=2min

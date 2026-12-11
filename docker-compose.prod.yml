@@ -7,6 +7,51 @@ services:
       # Overrides "laptop" from docker-compose.yml (Compose merges the keys).
       CHECK_LOCATION: ec2-sa-east-1
 
+  # Saves the Lambda checker's results from SQS (collector.py). Server only:
+  # the queue exists only in AWS.
+  collector:
+    build: .
+    command: ["python", "collector.py"]
+    restart: unless-stopped
+    # A fixed id: the credentials file is readable by this group only
+    # (deploy/host/collector-creds.sh).
+    user: "10001:10001"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      # Saves as the checker role: INSERT only, like the server's own checker.
+      CHECKER_USER: ${CHECKER_USER}
+      CHECKER_PASSWORD: ${CHECKER_PASSWORD}
+      QUEUE_NAME: statusbr-lambda-results
+      QUEUE_LOCATION: lambda-sa-east-1
+      AWS_REGION: sa-east-1
+      # The only way to credentials: the narrow role's file, via credential_process.
+      AWS_CONFIG_FILE: /etc/statusbr/aws-config
+      # Do not even try the server's role (blocked anyway by the hop limit,
+      # where each try would wait for a timeout).
+      AWS_EC2_METADATA_DISABLED: "true"
+    volumes:
+      - ./deploy/collector/aws-config:/etc/statusbr/aws-config:ro
+      - /run/statusbr-collector:/run/statusbr-collector:ro
+    # No ports: it only makes outgoing calls to SQS.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 50
+    stop_grace_period: 30s # a long poll can last 20 s
+
   caddy:
     build:
       context: ./deploy
