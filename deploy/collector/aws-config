@@ -2,5 +2,9 @@
 # boto3 runs this command whenever it needs credentials, and again shortly
 # before they expire, so the half-hourly swap (deploy/host/collector-creds.sh)
 # needs no restart. No shell is involved: boto3 runs /bin/cat directly.
+# The region is here, not in an AWS_REGION variable: boto3 ignores AWS_REGION
+# (it reads AWS_DEFAULT_REGION or this file). With AWS_REGION only, the first
+# deploy left the collector retrying "You must specify a region".
 [default]
+region = sa-east-1
 credential_process = /bin/cat /run/statusbr-collector/credentials.json

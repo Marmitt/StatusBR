@@ -33,8 +33,8 @@ services:
       CHECKER_PASSWORD: ${CHECKER_PASSWORD}
       QUEUE_NAME: statusbr-lambda-results
       QUEUE_LOCATION: lambda-sa-east-1
-      AWS_REGION: sa-east-1
-      # The only way to credentials: the narrow role's file, via credential_process.
+      # All its AWS settings, region and credentials (the narrow role's file,
+      # via credential_process), are in this one file.
       AWS_CONFIG_FILE: /etc/statusbr/aws-config
       # Do not even try the server's role (blocked anyway by the hop limit,
       # where each try would wait for a timeout).

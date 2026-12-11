@@ -1,10 +1,13 @@
 """The collector: what it accepts from the queue, and the order of save/delete."""
 
 import json
+import os
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import boto3
+import botocore.session
 import pytest
 from botocore import UNSIGNED
 from botocore.config import Config
@@ -238,3 +241,19 @@ def test_the_collector_waits_for_its_credentials_instead_of_crashing(sqs, monkey
     collector.run("statusbr-test", LOCATION, stop, make_client, collect)
     assert len(tries) == 3
     assert collected == [(client, QUEUE, LOCATION)]
+
+
+def test_the_collector_aws_config_holds_its_region_and_credentials(monkeypatch):
+    """The container's whole AWS setup is the file it mounts. boto3 ignores
+    AWS_REGION: a region set only there once left the deployed collector
+    retrying "You must specify a region", never reaching the queue."""
+    for name in [n for n in os.environ if n.startswith("AWS_")]:
+        monkeypatch.delenv(name)
+    config = Path(__file__).parent.parent / "deploy" / "collector" / "aws-config"
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
+    session = botocore.session.Session()
+    assert session.get_config_variable("region") == "sa-east-1"
+    assert session.get_scoped_config()["credential_process"] == (
+        "/bin/cat /run/statusbr-collector/credentials.json"
+    )
