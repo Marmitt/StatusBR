@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
+from botocore import UNSIGNED
+from botocore.config import Config
 from botocore.exceptions import CredentialRetrievalError
 from botocore.stub import Stubber
 
@@ -127,11 +129,10 @@ def test_long_error_text_is_cut_not_refused():
 
 @pytest.fixture
 def sqs():
+    # Unsigned: no keys at all, not even fake ones (a secret scanner would
+    # rightly flag those). Nothing is sent anyway: the Stubber answers first.
     client = boto3.client(
-        "sqs",
-        region_name="sa-east-1",
-        aws_access_key_id="test",  # never sent: the Stubber answers first
-        aws_secret_access_key="test",  # noqa: S106
+        "sqs", region_name="sa-east-1", config=Config(signature_version=UNSIGNED)
     )
     with Stubber(client) as stub:
         yield client, stub
