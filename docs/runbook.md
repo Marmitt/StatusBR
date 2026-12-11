@@ -109,7 +109,11 @@ never let both check every 5 minutes at once (two checks 2 minutes apart).
    ```
 4. Set `lambda_checker_enabled = true` in `terraform.tfvars`, plan, apply.
    At the next :05 the Lambda runs; its rows appear with
-   `location = 'lambda-sa-east-1'`.
+   `location = 'lambda-sa-east-1'`. Expect one ALARM email from
+   `statusbr-lambda-not-running` right after the apply, then an OK email
+   about 20 minutes later: the alarm is created before the first run and
+   counts the empty half hour before it as missed runs (2 of 3 ten-minute
+   windows). Seen on 11 Dec 2026: ALARM 18:47, OK 19:07 UTC.
 
 Turn the Lambda off again: `lambda_checker_enabled = false`, apply. The page
 then says one place stopped. To go back to the server alone at 5 minutes,
