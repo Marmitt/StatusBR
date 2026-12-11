@@ -121,6 +121,12 @@ jobs:
           terraform_version: 1.17.3
           terraform_wrapper: false
 
+      - name: Build the Lambda package
+        # Terraform reads the zip's hash (second_location.tf), so validate needs
+        # it. Also proves the hash-pinned, wheels-only build works on a clean
+        # Linux machine, not just on the Mac.
+        run: python deploy/lambda/build.py
+
       - name: Terraform format and validate
         # The lock file pins provider versions and the registry's zip checksums
         # (zh:) for every platform; init verifies the Linux download against

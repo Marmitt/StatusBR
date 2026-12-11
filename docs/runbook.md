@@ -68,6 +68,53 @@ if the new containers are not healthy, and the workflow turns red.
 To deploy what is on `main` by hand: `./deploy/update.sh` (same script, same
 rollback).
 
+**The Lambda checker is not deployed by a push.** Terraform uploads its zip.
+After changing `probe.py`, `sites.py` or `lambda_handler.py`:
+
+```bash
+.venv/bin/python deploy/lambda/build.py        # same code -> same zip, byte for byte
+terraform -chdir=infra/main plan               # expect: update statusbr-checker in place
+terraform -chdir=infra/main apply
+```
+
+Removing a site from `sites.py` without this makes the collector refuse the
+Lambda's rounds (they still list the old site): they go to the dead-letter
+queue and `statusbr-results-refused` emails. Loud on purpose.
+
+## Second location (Lambda) cutover
+
+The server and the Lambda take turns: server at :00, :10, ...; Lambda at :05,
+:15, ... Each site is checked every 5 minutes in total. The order matters:
+never let both check every 5 minutes at once (two checks 2 minutes apart).
+
+1. Build the zip, `terraform plan`, read it, `terraform apply` with
+   `lambda_checker_enabled = false` (default): queue, roles, function,
+   disabled schedule, alarms. Nothing runs yet.
+2. Push. The deploy applies migrations 002-004, starts the collector and its
+   credentials timer, and moves the server checker to :00/:10. For a few
+   minutes each site is checked every 10 minutes: fine.
+3. Check: `systemctl status statusbr-collector-creds.timer`,
+   `docker compose logs collector` ("collecting lambda-sa-east-1 results").
+4. Set `lambda_checker_enabled = true` in `terraform.tfvars`, plan, apply.
+   At the next :05 the Lambda runs; its rows appear with
+   `location = 'lambda-sa-east-1'`.
+
+Turn the Lambda off again: `lambda_checker_enabled = false`, apply. The page
+then says one place stopped. To go back to the server alone at 5 minutes,
+also revert `INTERVAL_SECONDS` in checker.py.
+
+### Look at refused results (dead-letter queue)
+
+```bash
+aws sqs receive-message --region sa-east-1 --max-number-of-messages 10 \
+  --queue-url "$(aws sqs get-queue-url --region sa-east-1 \
+    --queue-name statusbr-lambda-results-dead --query QueueUrl --output text)"
+```
+
+The collector logs why it refused each message (`docker compose logs
+collector`). Only the collector's role can read the main queue (queue policy),
+so look at the dead letters, not the main queue.
+
 ### If the deploy says "Not authorized to perform sts:AssumeRoleWithWebIdentity"
 
 GitHub's token did not match the deploy role's trust policy. Compare what
@@ -205,6 +252,10 @@ Each alarm emails when it goes bad and again when it recovers.
 | `statusbr-site-down` | The public page did not answer over HTTPS | `docker compose logs caddy web`, certificate renewal |
 | `statusbr-backup-missing` | No good backup in 26 hours | `journalctl -u statusbr-backup.service` |
 | `statusbr-disk-filling` | Disk over 80% | `docker system df`, `docker builder prune` |
+| `statusbr-lambda-errors` | The Lambda checker failed twice in a row | CloudWatch log group `/aws/lambda/statusbr-checker` |
+| `statusbr-lambda-not-running` | No Lambda run for 30 minutes (only while enabled) | Scheduler `statusbr-lambda-checker` state |
+| `statusbr-results-waiting` | Lambda results waiting 30+ minutes: the collector is not saving | `journalctl -u statusbr-collector-creds.service`, `docker compose logs collector` |
+| `statusbr-results-refused` | A result went to the dead-letter queue | "Look at refused results" above |
 
 Send a test email (it returns to its real state within minutes):
 
@@ -227,7 +278,9 @@ the first numbers arrive (about 10 minutes): no numbers is treated as down.
 
 ## Before 31 Dec 2026: move to t4g.micro
 
-1. Lower container memory limits so they fit 1 GiB (db, web, checker, caddy).
+1. Lower container memory limits so they fit 1 GiB (db, web, checker,
+   collector, caddy). The image grew from 342 to 400 MB with boto3 (disk, not
+   memory); check `docker stats` for the collector's real use first.
 2. Set `instance_type = "t4g.micro"` and run `terraform plan`. It must say
    **update in-place**, not replace. Then `terraform apply`.
 3. A change of type stops and starts the server: a few minutes of downtime,
