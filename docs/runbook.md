@@ -275,6 +275,19 @@ the first numbers arrive (about 10 minutes): no numbers is treated as down.
   passes $20. Cost Anomaly Detection emails for anything over $5.
 - Prices and totals: about $5.50/month until 31 Dec 2026 while t4g.small is on
   the free trial, about $15/month on t4g.micro after that.
+- **Emergency brake** (`infra/main/budget_brake.tf`): at 95% of the budget
+  ($19 actual), AWS Budgets stops the server by itself and emails. AWS has no
+  hard cap; this is the closest thing. It reacts hours late (billing data
+  arrives a few times a day), and the disk, public IP and Lambda keep billing
+  (~$0.20/day). After it fires: read the bill (Bills page, by service), find
+  the cause, then start the server again:
+
+  ```bash
+  aws ec2 start-instances --region sa-east-1 --instance-ids "$(terraform -chdir=infra/main output -raw instance_id)"
+  ```
+
+  The containers come back by themselves (restart policy); the collector's
+  credentials timer runs 10 s after boot. The action re-arms next month.
 
 ## Before 31 Dec 2026: move to t4g.micro
 
