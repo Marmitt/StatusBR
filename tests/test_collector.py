@@ -1,10 +1,12 @@
 """The collector: what it accepts from the queue, and the order of save/delete."""
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 
 import boto3
 import pytest
+from botocore.exceptions import CredentialRetrievalError
 from botocore.stub import Stubber
 
 import collector
@@ -209,3 +211,29 @@ def test_the_collector_refuses_to_start_without_valid_settings(
     monkeypatch.setenv("QUEUE_LOCATION", location)
     with pytest.raises(SystemExit):
         collector.settings_from_env()
+
+
+def test_the_collector_waits_for_its_credentials_instead_of_crashing(sqs, monkeypatch):
+    """First deploy and every reboot: the container starts before the host
+    timer has written its credentials file. It must retry, not exit."""
+    client, stub = sqs
+    stub.add_response(
+        "get_queue_url", {"QueueUrl": QUEUE}, {"QueueName": "statusbr-test"}
+    )
+    monkeypatch.setattr(collector, "RETRY_SECONDS", 0)
+    stop = threading.Event()
+    tries, collected = [], []
+
+    def make_client():
+        tries.append(1)
+        if len(tries) < 3:  # what boto3 raises when the file is not there yet
+            raise CredentialRetrievalError(provider="custom-process", error_msg="cat")
+        return client
+
+    def collect(sqs_client, queue_url, location):
+        collected.append((sqs_client, queue_url, location))
+        stop.set()
+
+    collector.run("statusbr-test", LOCATION, stop, make_client, collect)
+    assert len(tries) == 3
+    assert collected == [(client, QUEUE, LOCATION)]

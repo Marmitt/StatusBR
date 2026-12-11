@@ -153,24 +153,38 @@ def settings_from_env():
     return name, location
 
 
-def loop(name, location):
+def sqs_client():
     import boto3
 
+    return boto3.client("sqs")
+
+
+def run(name, location, stop, make_client=sqs_client, collect=collect_once):
+    """Collect until stop is set. Never gives up: every error is a retry."""
+    sqs = queue_url = None
+    while not stop.is_set():
+        try:
+            # Made inside the retry, not once before the loop: boto3 reads the
+            # credentials file when the client is made, and on a first deploy
+            # or after a reboot (/run is wiped) that file appears a few seconds
+            # after this container starts (deploy/host/collector-creds.sh).
+            # Made before the loop, a missing file crashed the container.
+            sqs = sqs or make_client()
+            # Looked up by name, so no account id has to be written anywhere.
+            queue_url = queue_url or sqs.get_queue_url(QueueName=name)["QueueUrl"]
+            collect(sqs, queue_url, location)
+        except Exception:
+            # AWS, credentials or the database hiccuped: wait, try again.
+            log.exception("collect failed, trying again in %d s", RETRY_SECONDS)
+            stop.wait(RETRY_SECONDS)
+
+
+def loop(name, location):
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    sqs = boto3.client("sqs")
-    queue_url = None
     log.info("collecting %s results from queue %s", location, name)
-    while not stop.is_set():
-        try:
-            # Looked up by name, so no account id has to be written anywhere.
-            queue_url = queue_url or sqs.get_queue_url(QueueName=name)["QueueUrl"]
-            collect_once(sqs, queue_url, location)
-        except Exception:
-            # AWS or the database hiccuped: wait and try again, never stop.
-            log.exception("collect failed, trying again in %d s", RETRY_SECONDS)
-            stop.wait(RETRY_SECONDS)
+    run(name, location, stop)
     log.info("stopped")
 
 
