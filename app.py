@@ -306,9 +306,30 @@ def group_by_site(items, now):
     return groups
 
 
+# Codes that Cloudflare writes itself when it sits in front of a site: they are
+# about the site's own server behind it, not an error that server reported.
+# https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/
+VIA_CLOUDFLARE = "a Cloudflare, a rede na frente do site,"
+CLOUDFLARE_CODES = {
+    520: "o servidor do site deu uma resposta vazia ou inválida à Cloudflare, "
+    "a rede na frente dele",
+    521: "o servidor do site recusou a conexão da Cloudflare, a rede na frente dele",
+    522: f"{VIA_CLOUDFLARE} não conseguiu se conectar ao servidor dele a tempo",
+    523: f"{VIA_CLOUDFLARE} não encontrou caminho até o servidor dele",
+    524: "o servidor do site não respondeu a tempo à Cloudflare, a rede na frente dele",
+    525: f"a conexão segura entre {VIA_CLOUDFLARE} e o servidor dele falhou",
+    526: "o certificado do servidor do site foi recusado pela Cloudflare, "
+    "a rede na frente dele",
+    527: f"{VIA_CLOUDFLARE} não conseguiu falar com o servidor dele",
+    530: f"{VIA_CLOUDFLARE} não conseguiu falar com o servidor dele",
+}
+
+
 def explain(error, status_code):
     """Turn a technical error into words a citizen understands."""
     if status_code is not None:
+        if status_code in CLOUDFLARE_CODES:
+            return f"{CLOUDFLARE_CODES[status_code]} (código {status_code})"
         if status_code >= 500:
             return (
                 f"o servidor do site respondeu com erro interno (código {status_code})"

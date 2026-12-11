@@ -157,7 +157,7 @@ that goes down and comes back. Last night it fell short in three ways:
 | Action | Status |
 |---|---|
 | Detect flapping: join failures separated by short healthy stretches into one "instável" (unstable) period, with its start, end and failure rate, and show "instável" in the headline instead of switching. The rule needs a threshold chosen from data. On this night, "ends after 30 calm minutes" would split it in two (the longest calm stretch was 35 minutes); 60 minutes keeps it as one. | Open |
-| Explain Cloudflare's own codes (520–527) in plain words, saying that the server behind Cloudflare failed | Open |
+| Explain Cloudflare's own codes (520–527, 530) in plain words, saying that the server behind Cloudflare failed | Done, 11 Dec 2026 |
 | On a failure, save Cloudflare's data center code from the `cf-ray` header, so a report can say where the error was seen | Open |
 | Check from a second location, to tell a global problem from a regional one | Planned (on the roadmap) |
 

@@ -246,6 +246,11 @@ def test_unconfirmed_down_from_data():
     ("error", "status", "words"),
     [
         (None, 503, "erro interno (código 503)"),
+        # Cloudflare's own codes: about the server behind it, not "erro interno".
+        (None, 520, "resposta vazia ou inválida à Cloudflare"),
+        (None, 522, "Cloudflare, a rede na frente do site, não conseguiu se conectar"),
+        (None, 524, "não respondeu a tempo à Cloudflare"),
+        (None, 530, "(código 530)"),
         (None, 404, "não foi encontrado"),
         (None, 403, "recusou o acesso"),
         (None, 429, "diminuir o ritmo"),
@@ -260,6 +265,14 @@ def test_unconfirmed_down_from_data():
 )
 def test_explain_in_plain_words(error, status, words):
     assert words in webapp.explain(error, status)
+
+
+def test_no_cloudflare_code_is_called_an_internal_error():
+    for code in webapp.CLOUDFLARE_CODES:
+        reason = webapp.explain(None, code)
+        assert "Cloudflare" in reason
+        assert "erro interno" not in reason
+        assert reason.endswith(f"(código {code})")
 
 
 def test_explain_nothing_when_fine():
