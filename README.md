@@ -134,6 +134,10 @@ alone), RDS, load balancers and NAT gateways.
 - [AWS refused the first automatic deploy](docs/postmortems/2026-12-09-first-deploy-refused.md):
   an OIDC subject mismatch, found in 2 minutes, fixed without widening the
   trust policy.
+- [The IBGE API flapped all night](docs/postmortems/2026-12-10-ibge-api-flapping.md):
+  a government API failed every other request for 8½ hours behind
+  Cloudflare. What the data proves from outside, and why "two failures in a
+  row" split it into 27 events.
 
 ## Run it locally
 
