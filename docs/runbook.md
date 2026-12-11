@@ -91,6 +91,23 @@ aws cloudtrail lookup-events --region sa-east-1 --max-results 5 \
 Fix the expected value; never widen it with a wildcard. See the
 [postmortem](postmortems/2026-12-09-first-deploy-refused.md).
 
+## Change the database schema
+
+1. Add a new file in `db/init/migrations/`, numbered after the last one, for
+   example `002-what-it-does.sql`. Never edit a file that has been deployed:
+   add another one.
+2. Make it safe to run again and safe for the code that is still running:
+   `ADD COLUMN IF NOT EXISTS`, new columns nullable or with a default. To
+   remove or rename a column, use two releases: first stop using it, then
+   drop it.
+3. Push. On every deploy the one-shot `migrate` service applies all files
+   before the new web app and checker start. Each file is one transaction. If
+   one fails, the deploy fails and the server goes back to the previous code.
+   See the error with `docker compose logs migrate`.
+
+New databases (a rebuilt server, the restore drill, a fresh local setup) get
+every migration when they are created, from `db/init/03-migrations.sh`.
+
 ## Open a shell on the server
 
 ```bash

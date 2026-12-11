@@ -47,6 +47,32 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # One-shot: applies db/init/migrations to the running database, then exits.
+  # Every `up` (so every deploy) runs it; web and checker start only after it
+  # succeeds. The same script runs when a new database is created.
+  migrate:
+    logging: *logging
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 20
+    image: statusbr-db:latest # has psql; built by the db service
+    entrypoint: ["sh", "/docker-entrypoint-initdb.d/03-migrations.sh"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
   web:
     logging: *logging
     mem_limit: 256m
@@ -62,6 +88,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       # Inside Compose the database is reached by service name, on its own port.
       POSTGRES_HOST: db
@@ -87,6 +115,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"

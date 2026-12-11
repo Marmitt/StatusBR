@@ -1,4 +1,5 @@
 import logging
+import re
 import signal
 import threading
 import time
@@ -17,6 +18,35 @@ HEADERS = {
     "User-Agent": "StatusBR/0.1 (public uptime monitor; github.com/Marmitt/StatusBR)"
 }
 
+# Delivery networks (CDNs) say which of their data centers answered. Kept so a
+# report can say where an error was seen. The values come from the remote site,
+# so only a short, plain code that matches exactly is kept.
+EDGE_HEADERS = (
+    # cf-ray: a684a18979efb7f1-GRU (the data center is after the last dash)
+    ("cf-ray", "Cloudflare", re.compile(r"^[0-9a-f]{8,32}-([A-Z]{3})$")),
+    # x-amz-cf-pop: GRU1-P8
+    (
+        "x-amz-cf-pop",
+        "CloudFront",
+        re.compile(r"^([A-Z]{3}[0-9]{1,3}(?:-[A-Z0-9]{1,4})?)$"),
+    ),
+)
+
+INSERT = """
+    INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error, edge)
+    VALUES (%(url)s, %(checked_at)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s,
+            %(edge)s)
+"""
+
+
+def edge_of(headers):
+    """'Cloudflare GRU', 'CloudFront GRU1-P8', or None."""
+    for name, network, pattern in EDGE_HEADERS:
+        match = pattern.match(headers.get(name, "").strip())
+        if match:
+            return f"{network} {match.group(1)}"
+    return None
+
 
 def check(url):
     checked_at = datetime.now(UTC)  # when we asked, not when we saved
@@ -33,6 +63,7 @@ def check(url):
             "status_code": response.status_code,
             "ms": ms,
             "error": None,
+            "edge": edge_of(response.headers),
         }
     except httpx.HTTPError as e:
         ms = round((time.perf_counter() - start) * 1000)
@@ -43,19 +74,14 @@ def check(url):
             "status_code": None,
             "ms": ms,
             "error": f"{type(e).__name__}: {e}",
+            "edge": None,
         }
 
 
 def save(results):
     # One transaction: either every result of this run is saved, or none.
     with connect("CHECKER_USER", "CHECKER_PASSWORD") as conn:
-        conn.cursor().executemany(
-            """
-            INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error)
-            VALUES (%(url)s, %(checked_at)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s)
-            """,
-            results,
-        )
+        conn.cursor().executemany(INSERT, results)
 
 
 def run_once():

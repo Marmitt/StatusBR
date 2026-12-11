@@ -161,7 +161,7 @@ Deploying to AWS, backups, restores, alarms and shutting down:
 checker.py, app.py, db.py   checker, status page and database connection
 sites.py                    the one list of monitored services
 templates/                  the page (pt-BR)
-db/                         Postgres image, schema and least-privilege roles
+db/                         Postgres image, schema, migrations and least-privilege roles
 deploy/                     Caddy, plus host scripts and systemd timers (backup, health report)
 infra/bootstrap/            Terraform state bucket and free account guardrails
 infra/main/                 network, server, IAM, secrets, deploys, backups, alarms

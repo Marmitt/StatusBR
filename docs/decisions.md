@@ -165,3 +165,15 @@ the same server and never published. Turned off with
 in the Compose file was tried first: GitHub's runners have an older Compose
 that rejects it, and CI stopped the release.) Turn the record back on if
 images are ever pushed to a registry.
+
+### 19. Schema changes as plain SQL files, applied on every deploy
+
+Numbered SQL files in `db/init/migrations/`, each safe to run again (`IF NOT
+EXISTS`) and run as one transaction. They are applied when a database is
+created and, on every deploy, by a one-shot `migrate` container that web and
+checker wait for. If a file fails, the deploy fails and rolls back the code.
+A migration tool (Alembic, Flyway) would add a dependency, a version table and
+down-migrations for a schema of one table, so it is not worth it yet;
+re-runnable files replace the version table. Changes must be additive, so the
+code running during a deploy, or after a rollback, keeps working. Revisit when
+the sign-up API adds more tables.

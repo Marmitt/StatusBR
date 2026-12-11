@@ -7,27 +7,27 @@ a skipped test would look green while testing nothing.
 """
 
 import os
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
 from dotenv import load_dotenv
 
 import app as webapp
+import checker
 
 URL = "https://teste-integracao.invalid"
 
 
-@pytest.fixture
-def conn():
+def connect_as(user_var, password_var, default_user):
     load_dotenv()
     try:
         c = psycopg.connect(
             host=os.environ.get("POSTGRES_HOST", "localhost"),
             port=os.environ.get("POSTGRES_PORT", "5433"),
             dbname=os.environ.get("POSTGRES_DB", "statusbr"),
-            user=os.environ.get("POSTGRES_USER", "statusbr"),
-            password=os.environ.get("POSTGRES_PASSWORD", ""),
+            user=os.environ.get(user_var, default_user),
+            password=os.environ.get(password_var, ""),
             connect_timeout=3,
         )
     except (psycopg.OperationalError, KeyError):
@@ -39,6 +39,17 @@ def conn():
     finally:
         c.rollback()
         c.close()
+
+
+@pytest.fixture
+def conn():
+    yield from connect_as("POSTGRES_USER", "POSTGRES_PASSWORD", "statusbr")
+
+
+@pytest.fixture
+def checker_conn():
+    """As the checker's own role, which may only insert."""
+    yield from connect_as("CHECKER_USER", "CHECKER_PASSWORD", "checker")
 
 
 def insert(conn, rows):
@@ -105,3 +116,26 @@ def test_one_off_failures_never_push_out_an_outage(conn, monkeypatch):
     monkeypatch.setattr(webapp, "INCIDENT_LIMIT", outages + 1)
     streaks = ours(webapp.fetch_all(conn)["incidents"])
     assert [s[3] for s in streaks] == [2]
+
+
+def check_row(**extra):
+    return {
+        "url": URL,
+        "checked_at": datetime.now(UTC) - timedelta(days=20),
+        "ok": False,
+        "status_code": 520,
+        "ms": 70,
+        "error": None,
+        "edge": "Cloudflare GRU",
+    } | extra
+
+
+def test_migrations_ran_and_the_checker_can_save_the_data_center(checker_conn):
+    # The exact statement the checker uses, as the checker: proves the column
+    # exists (migration applied) and that its INSERT-only grant covers it.
+    checker_conn.execute(checker.INSERT, check_row())
+
+
+def test_a_long_data_center_value_is_refused(conn):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute(checker.INSERT, check_row(edge="X" * 41))
