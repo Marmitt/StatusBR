@@ -53,14 +53,24 @@ def checker_conn():
     yield from connect_as("CHECKER_USER", "CHECKER_PASSWORD", "checker")
 
 
-def insert(conn, rows):
-    """rows: (minutes ago, ok). Times are relative to 20 days ago."""
+def insert(conn, rows, url=URL, location=None, round_failed=None):
+    """rows: (minutes, ok). Times are minutes after a slot start 20 days ago."""
     for minutes, ok in rows:
         conn.execute(
-            """INSERT INTO checks (url, ok, response_ms, error, checked_at)
+            """INSERT INTO checks (url, ok, response_ms, error, checked_at, location,
+                                   round_failed)
                VALUES (%s, %s, 100, %s,
-                       now() - interval '20 days' + make_interval(mins => %s))""",
-            (URL, ok, None if ok else "ConnectTimeout", minutes),
+                       date_bin('5 minutes', now() - interval '20 days',
+                                '2000-01-01')
+                       + make_interval(mins => %s), %s, %s)""",
+            (
+                url,
+                ok,
+                None if ok else "ConnectTimeout",
+                minutes,
+                location,
+                round_failed,
+            ),
         )
 
 
@@ -72,8 +82,9 @@ def test_two_failures_in_a_row_are_one_outage(conn):
     insert(conn, [(0, True), (5, False), (10, False), (15, False), (20, True)])
     incidents = ours(webapp.fetch_all(conn)["incidents"])
     assert len(incidents) == 1
-    url, started, last_failed, failed, error, status, recovered = incidents[0]
+    url, started, last_failed, failed, error, status, recovered, seen = incidents[0]
     assert failed == 3
+    assert seen == []  # rows from before locations
     assert error == "ConnectTimeout"
     assert recovered - started == timedelta(minutes=15)
 
@@ -129,6 +140,7 @@ def check_row(**extra):
         "error": None,
         "edge": "Cloudflare GRU",
         "location": "ec2-sa-east-1",
+        "round_failed": False,
     } | extra
 
 
@@ -175,3 +187,60 @@ def test_old_unlabelled_rows_never_clash(conn):
     """NULLs are never equal in a unique index, so history cannot block it."""
     conn.execute(checker.INSERT, check_row(location=None))
     conn.execute(checker.INSERT, check_row(location=None))
+
+
+# Our own failures: a round in which one location saw every site fail.
+OTHERS = [f"https://outro-{i}.invalid" for i in range(3)]
+
+
+def round_of(conn, minutes, ok_by_url, location):
+    """One round from one place, marked the way the checker marks it."""
+    results = checker.mark_round([{"url": u, "ok": ok} for u, ok in ok_by_url.items()])
+    for r in results:
+        insert(conn, [(minutes, r["ok"])], r["url"], location, r["round_failed"])
+
+
+def test_a_round_where_every_site_failed_is_ours_not_an_outage(conn):
+    every = [URL, *OTHERS]
+    round_of(conn, 0, dict.fromkeys(every, True), "teste-ec2")
+    round_of(conn, 5, dict.fromkeys(every, False), "teste-ec2")  # no internet
+    round_of(conn, 10, dict.fromkeys(every, False), "teste-ec2")
+    round_of(conn, 15, dict.fromkeys(every, True), "teste-ec2")
+    data = webapp.fetch_all(conn)
+    assert ours(data["incidents"]) == []  # not 4 sites down for 10 minutes
+    ours_rounds = [r for r in data["our_failures"] if r[0] == "teste-ec2"]
+    assert len([r for r in ours_rounds if r[2] == 4]) >= 2
+    total = sum(r[2] for r in data["daily"] if r[0] == URL)
+    assert total == 2  # the two good rounds only: uptime is not dragged down
+
+
+def test_a_round_where_only_some_sites_failed_counts(conn):
+    every = [URL, *OTHERS]
+    round_of(conn, 0, {u: u != URL for u in every}, "teste-ec2")
+    round_of(conn, 5, {u: u != URL for u in every}, "teste-lambda")
+    [outage] = ours(webapp.fetch_all(conn)["incidents"])
+    assert outage[3] == 2
+    assert sorted(outage[7]) == ["teste-ec2", "teste-lambda"]
+
+
+def test_the_two_locations_take_turns_in_one_timeline(conn):
+    """Two failures in a row = one from each place: the outage rule is unchanged."""
+    insert(conn, [(0, True), (10, False), (20, True)], location="teste-ec2")
+    insert(conn, [(5, True), (15, False), (25, True)], location="teste-lambda")
+    [outage] = ours(webapp.fetch_all(conn)["incidents"])
+    assert outage[3] == 2
+
+
+def test_failures_from_one_place_only_are_separate_blips(conn):
+    insert(conn, [(0, False), (10, False), (20, False)], location="teste-ec2")
+    insert(conn, [(5, True), (15, True), (25, True)], location="teste-lambda")
+    streaks = ours(webapp.fetch_all(conn)["incidents"])
+    assert [s[3] for s in streaks] == [1, 1, 1]
+    assert {tuple(s[7]) for s in streaks} == {("teste-ec2",)}
+
+
+def test_locations_say_when_each_place_checked(conn):
+    insert(conn, [(0, True), (10, True)], location="teste-lambda")
+    rows = {r[0]: r for r in webapp.fetch_all(conn)["locations"]}
+    _, first, last = rows["teste-lambda"]
+    assert last - first == timedelta(minutes=10)

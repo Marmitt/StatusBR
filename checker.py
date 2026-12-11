@@ -17,10 +17,22 @@ INTERVAL_SECONDS = 300
 
 INSERT = """
     INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error, edge,
-                        location)
+                        location, round_failed)
     VALUES (%(url)s, %(checked_at)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s,
-            %(edge)s, %(location)s)
+            %(edge)s, %(location)s, %(round_failed)s)
 """
+
+# A round in which every site failed is our checker's problem (no internet,
+# DNS), not every site going down at the same moment: the other sites are the
+# control group. With fewer sites, "all failed" proves little.
+OUR_ROUND_MIN_SITES = 3
+
+
+def mark_round(results):
+    """Adds round_failed to each result of ONE round (one run, one message)."""
+    failed = len(results) >= OUR_ROUND_MIN_SITES and not any(r["ok"] for r in results)
+    return [r | {"round_failed": failed} for r in results]
+
 
 # Where this checker runs, saved with every result: with two checkers, a site
 # that fails from one place only points at that place, not at the site.
@@ -47,7 +59,7 @@ def save(results):
 
 
 def run_once(location):
-    results = [check(site["url"]) | {"location": location} for site in SITES]
+    results = mark_round([check(s["url"]) | {"location": location} for s in SITES])
     save(results)
     down = [r["url"] for r in results if not r["ok"]]
     log.info(

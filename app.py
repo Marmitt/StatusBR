@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
+from psycopg import sql
 
 from checker import INTERVAL_SECONDS
 from db import connect
@@ -37,48 +38,93 @@ CONFIRM_FAILURES = 2  # one failed check could be our own network; two is an out
 FLAP_FAILURES = 3
 FLAP_CALM = timedelta(minutes=60)
 CHECK_EVERY = timedelta(seconds=INTERVAL_SECONDS)
+# Where checks run from. With two places taking turns, a site is checked every
+# 5 minutes and each place every 10. A place that saved nothing for
+# PLACE_STALE (two missed rounds) has stopped; only places that checked in the
+# last PLACE_RECENT are expected at all.
+# Masculine nouns without the article, so the page can say "pelo servidor",
+# "ao AWS Lambda".
+PLACE_NAMES = {
+    "ec2-sa-east-1": "servidor (AWS EC2, São Paulo)",
+    "lambda-sa-east-1": "AWS Lambda (São Paulo)",
+    "laptop": "computador do autor",
+}
+PLACE_STALE = timedelta(minutes=25)
+PLACE_RECENT = timedelta(hours=24)
 CACHE_SECONDS = 30  # many visitors, at most one set of queries every 30 s
 # Safety cap on failure streaks per page load: far above a normal month.
 # Confirmed outages are sorted first, so a flood of one-off failures can
 # never push a real outage off the list.
 INCIDENT_LIMIT = 1000
 
-LATEST = """
-    SELECT DISTINCT ON (url) url, ok, status_code, response_ms, error, checked_at
-    FROM checks
-    ORDER BY url, checked_at DESC
+# Every query reads `valid`: the checks of the last %(days)s days, minus the
+# rounds in which one place saw every site fail (round_failed). Those are our
+# checker's problem, not the sites': the writer marks them as it saves
+# (checker.mark_round), and they are listed on their own. A CTE (a named
+# subquery), so the rule lives in one place.
+VALID = """
+    WITH valid AS (
+        SELECT * FROM checks
+        WHERE checked_at > now() - make_interval(days => %(days)s)
+          AND round_failed IS NOT TRUE
+    )
 """
 
-UPTIME = """
+
+def with_valid(body):
+    """VALID, then a query that reads from it.
+
+    Both are our own constants, joined with psycopg's sql module (made for
+    composing trusted SQL pieces). Values never go in here: they are sent
+    separately as parameters.
+    """
+    return sql.SQL("{}{}").format(sql.SQL(VALID), sql.SQL(body))
+
+
+LATEST = with_valid(
+    """
+    SELECT DISTINCT ON (url) url, ok, status_code, response_ms, error, checked_at
+    FROM valid
+    ORDER BY url, checked_at DESC
+"""
+)
+
+UPTIME = with_valid(
+    """
     SELECT url,
            count(*) FILTER (WHERE checked_at > now() - interval '24 hours'),
            count(*) FILTER (WHERE ok AND checked_at > now() - interval '24 hours'),
            count(*),
            count(*) FILTER (WHERE ok)
-    FROM checks
-    WHERE checked_at > now() - interval '30 days'
+    FROM valid
     GROUP BY url
 """
+)
 
-DAILY = """
+DAILY = with_valid(
+    """
     SELECT url,
            (checked_at AT TIME ZONE 'America/Sao_Paulo')::date AS day,
            count(*),
            count(*) FILTER (WHERE ok)
-    FROM checks
-    WHERE checked_at > now() - make_interval(days => %(days)s)
+    FROM valid
     GROUP BY 1, 2
 """
+)
 
 # "Gaps and islands": consecutive failed checks of one site form one outage.
 # Subtracting two row numbers gives the same value for every row of a streak.
-INCIDENTS = """
-    WITH ordered AS (
-        SELECT url, ok, checked_at, error, status_code,
+# With two locations taking turns, "two in a row" is one failure from each.
+INCIDENTS = with_valid(
+    """,
+    ordered AS (
+        SELECT url, ok, checked_at, error, status_code, location,
                row_number() OVER (PARTITION BY url ORDER BY checked_at)
-             - row_number() OVER (PARTITION BY url, ok ORDER BY checked_at) AS streak
-        FROM checks
-        WHERE checked_at > now() - make_interval(days => %(days)s)
+             - row_number() OVER (PARTITION BY url, ok ORDER BY checked_at) AS streak,
+               -- The check right after this one. After a streak's last failure
+               -- it is, by definition, the first good check: the recovery.
+               lead(checked_at) OVER (PARTITION BY url ORDER BY checked_at) AS next_at
+        FROM valid
     ),
     failures AS (
         SELECT url,
@@ -86,50 +132,72 @@ INCIDENTS = """
                max(checked_at) AS last_failed_at,
                count(*) AS failed_checks,
                (array_agg(error ORDER BY checked_at))[1] AS first_error,
-               (array_agg(status_code ORDER BY checked_at))[1] AS first_status
+               (array_agg(status_code ORDER BY checked_at))[1] AS first_status,
+               -- Where the failures were seen from; empty before locations.
+               array_remove(array_agg(DISTINCT location), NULL) AS failed_from,
+               (array_agg(next_at ORDER BY checked_at DESC))[1] AS recovered_at
         FROM ordered
         WHERE NOT ok
         GROUP BY url, streak
     )
     SELECT f.url, f.started_at, f.last_failed_at, f.failed_checks, f.first_error,
-           f.first_status,
-           (SELECT min(c.checked_at) FROM checks c
-            WHERE c.url = f.url AND c.ok AND c.checked_at > f.last_failed_at)
+           f.first_status, f.recovered_at, f.failed_from
     FROM failures f
     ORDER BY f.failed_checks >= %(confirm)s DESC, f.started_at DESC
     LIMIT %(limit)s
 """
+)
 
-# Periods where the monitor itself recorded nothing (laptop asleep, crash...).
-GAPS = """
+# Periods where the monitor itself recorded nothing usable (laptop asleep,
+# crash, or only rounds of our own failures).
+GAPS = with_valid(
+    """
     SELECT prev_at, checked_at FROM (
         SELECT checked_at, lag(checked_at) OVER (ORDER BY checked_at) AS prev_at
-        FROM checks
-        WHERE checked_at > now() - make_interval(days => %(days)s)
+        FROM valid
     ) t
     WHERE checked_at - prev_at > %(gap)s
     ORDER BY checked_at DESC
     LIMIT 10
 """
+)
+
+# One row per round of ours: a place's marked checks within the same minutes.
+OUR_FAILURES = """
+    SELECT location, min(checked_at), count(*)
+    FROM checks
+    WHERE round_failed AND checked_at > now() - make_interval(days => %(days)s)
+    GROUP BY location, date_bin('5 minutes', checked_at, '2000-01-01')
+    ORDER BY 2 DESC
+    LIMIT 200
+"""
+
+# Which locations were checking, and when. All checks count here: a location
+# that saves only failed rounds is still running (its failures are above).
+LOCATIONS = """
+    SELECT location, min(checked_at), max(checked_at)
+    FROM checks
+    WHERE checked_at > now() - make_interval(days => %(days)s)
+      AND location IS NOT NULL
+    GROUP BY location
+"""
 
 
 def fetch_all(conn):
     """Every query the page needs. Takes a connection so tests can pass theirs."""
+
+    def rows(sql, days=INCIDENT_DAYS, **params):
+        params |= {"days": days}
+        return conn.execute(sql, params).fetchall()
+
     return {
-        "latest": conn.execute(LATEST).fetchall(),
-        "uptime": conn.execute(UPTIME).fetchall(),
-        "daily": conn.execute(DAILY, {"days": DAYS}).fetchall(),
-        "incidents": conn.execute(
-            INCIDENTS,
-            {
-                "days": INCIDENT_DAYS,
-                "confirm": CONFIRM_FAILURES,
-                "limit": INCIDENT_LIMIT,
-            },
-        ).fetchall(),
-        "gaps": conn.execute(
-            GAPS, {"days": INCIDENT_DAYS, "gap": GAP_AFTER}
-        ).fetchall(),
+        "latest": rows(LATEST),
+        "uptime": rows(UPTIME),
+        "daily": rows(DAILY, days=DAYS),
+        "incidents": rows(INCIDENTS, confirm=CONFIRM_FAILURES, limit=INCIDENT_LIMIT),
+        "gaps": rows(GAPS, gap=GAP_AFTER),
+        "our_failures": rows(OUR_FAILURES),
+        "locations": rows(LOCATIONS),
     }
 
 
@@ -181,9 +249,12 @@ def build_page(data, now):
         daily.setdefault(url, {})[day] = (total, up)
     today = now.astimezone(BRASILIA).date()
 
+    places = {loc: (first, last) for loc, first, last in data.get("locations", [])}
+
     # Failure streaks: 2+ in a row is a confirmed outage, 1 is an isolated failure.
     outages, isolated, current_streak = [], [], {}
-    for url, started, _last, failed, error, status_code, recovered in data["incidents"]:
+    for row in data["incidents"]:
+        url, started, _last, failed, error, status_code, recovered, seen = row
         latest_ok = latest[url][1] if url in latest else None
         ongoing = recovered is None and latest_ok is False
         if ongoing:
@@ -199,12 +270,13 @@ def build_page(data, now):
             "error": error,
             "status_code": status_code,
             "reason": explain(error, status_code),
+            "seen_from": sorted(seen),
         }
         (outages if failed >= CONFIRM_FAILURES else isolated).append(item)
 
     # Streaks that keep coming back become one unstable period on the page.
     # /api/incidents still lists every streak.
-    unstable, absorbed = find_unstable(outages + isolated, now)
+    unstable, absorbed, one_place_now = find_unstable(outages + isolated, now, places)
     unstable_now = {p["url"]: p for p in unstable if p["ongoing"]}
 
     # Sites we monitor first, in our order; then any other url found in the data.
@@ -220,6 +292,13 @@ def build_page(data, now):
         # Unstable wins, unless it has now been down for a full FLAP_CALM.
         if period and current_streak.get(url, 0) * CHECK_EVERY < FLAP_CALM:
             state = "unstable"
+        confirmed = ok or current_streak.get(url, 1) >= CONFIRM_FAILURES
+        # Keeps failing from one place while the other place sees it answer:
+        # about that place, not the site. A failure from both places in a row
+        # is still an outage (confirmed).
+        one_place = one_place_now.get(url) if not confirmed else None
+        if one_place:
+            state = "up"
         sites.append(
             {
                 "name": NAMES.get(url, url),
@@ -227,12 +306,13 @@ def build_page(data, now):
                 "state": state,
                 "unstable": period,
                 # Down, but only one failed check so far: could be a blip.
-                "confirmed": ok or current_streak.get(url, 1) >= CONFIRM_FAILURES,
+                "confirmed": confirmed,
+                "one_place": one_place,
                 "ok": ok,
                 "status_code": status_code,
                 "response_ms": response_ms,
                 "error": error,
-                "reason": None if ok else explain(error, status_code),
+                "reason": None if ok or one_place else explain(error, status_code),
                 "checked_at": checked_at,
                 "uptime_24h": percent(up_24h, total_24h),
                 "uptime_30d": percent(up_30d, total_30d),
@@ -244,9 +324,12 @@ def build_page(data, now):
         {"from": prev, "to": nxt, "duration": format_duration(nxt - prev)}
         for prev, nxt in data["gaps"]
     ]
+    monitor = monitor_status(places, now)
     return {
         "sites": sites,
-        "summary": summarize(sites, now),
+        "summary": summarize(sites, now, monitor),
+        "monitor": monitor,
+        "our_failures": our_failure_periods(data.get("our_failures", [])),
         "incidents": outages,
         "unstable": unstable,
         "incidents_by_site": group_by_site(
@@ -263,16 +346,24 @@ def build_page(data, now):
 WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 
 
-def find_unstable(items, now):
+def find_unstable(items, now, places=None):
     """Join each site's failure streaks into unstable periods (see FLAP_CALM).
 
-    Returns the periods and the ids of the streaks they absorb, which the page
-    then stops listing one by one.
+    Returns the periods, the ids of the streaks they absorb (which the page
+    then stops listing one by one), and the sites that are failing again and
+    again from one place only, right now, with the place's name.
+
+    One place only: every failure came from the same place while another
+    place was checking too, and so saw the site answer in between (the two
+    take turns). That is about the place (say, the site blocks one of our
+    addresses), not about the site, so it is not "instável". Before there were
+    two places, or while only one is running, the old rule applies.
     """
+    places = places or {}
     by_url = {}
     for item in sorted(items, key=lambda i: i["started_at"]):
         by_url.setdefault(item["url"], []).append(item)
-    periods, absorbed = [], set()
+    periods, absorbed, one_place = [], set(), {}
     for streaks in by_url.values():
         clusters = [[streaks[0]]]
         for item in streaks[1:]:
@@ -282,10 +373,66 @@ def find_unstable(items, now):
             else:
                 clusters.append([item])
         for cluster in clusters:
-            if len(cluster) >= FLAP_FAILURES:
-                periods.append(unstable_period(cluster, now))
-                absorbed.update(id(i) for i in cluster)
-    return periods, absorbed
+            if len(cluster) < FLAP_FAILURES:
+                continue
+            place = only_place(cluster, places, now)
+            if place:
+                last = cluster[-1]["recovered_at"]
+                if last is None or now - last < FLAP_CALM:
+                    one_place[cluster[0]["url"]] = PLACE_NAMES.get(place, place)
+                continue  # stays listed as one-off failures
+            periods.append(unstable_period(cluster, now))
+            absorbed.update(id(i) for i in cluster)
+    return periods, absorbed, one_place
+
+
+def only_place(cluster, places, now):
+    """The one place a cluster's failures came from, if another place was
+    checking during it; otherwise None."""
+    seen = set().union(*(set(i.get("seen_from", ())) for i in cluster))
+    if len(seen) != 1:
+        return None
+    start = cluster[0]["started_at"]
+    end = cluster[-1]["recovered_at"] or now
+    others = [
+        loc
+        for loc, (first, last) in places.items()
+        if loc not in seen and first <= end and last >= start
+    ]
+    return next(iter(seen)) if others else None
+
+
+def monitor_status(places, now):
+    """Which places are checking now, and which stopped (in the last day)."""
+    checking, stopped = [], []
+    for loc, (_first, last) in sorted(places.items()):
+        if now - last <= PLACE_STALE:
+            checking.append(PLACE_NAMES.get(loc, loc))
+        elif now - last <= PLACE_RECENT:
+            stopped.append({"name": PLACE_NAMES.get(loc, loc), "since": last})
+    return {"checking": checking, "stopped": stopped}
+
+
+def our_failure_periods(rows, limit=10):
+    """Rounds where a place saw every site fail, joined into periods.
+
+    Rounds of one place less than 15 minutes apart (it checks every 10) are
+    one period. Newest first.
+    """
+    slot = timedelta(minutes=5)
+    periods = []
+    for loc, start, _sites in sorted(rows, key=lambda r: (r[0] or "", r[1])):
+        last = periods[-1] if periods else None
+        if last and last["loc"] == loc and start - last["to"] <= timedelta(minutes=10):
+            last["to"] = start + slot
+            last["rounds"] += 1
+        else:
+            periods.append({"loc": loc, "from": start, "to": start + slot, "rounds": 1})
+    for p in periods:
+        p["place"] = PLACE_NAMES.get(p["loc"], p["loc"] or "monitor")
+        p["duration"] = format_duration(p["to"] - p["from"])
+    periods.sort(key=lambda p: p["from"], reverse=True)
+    return periods[:limit]
 
 
 def unstable_period(streaks, now):
@@ -469,8 +616,9 @@ def explain(error, status_code):
     return "o site falhou por um motivo técnico"
 
 
-def summarize(sites, now):
+def summarize(sites, now, monitor=None):
     """One sentence that answers 'is it just me?', and says so when we don't know."""
+    monitor = monitor or {"checking": [], "stopped": []}
     if not sites:
         return {"state": "none", "headline": "Ainda sem verificações."}
     last = max(s["checked_at"] for s in sites)
@@ -511,11 +659,16 @@ def summarize(sites, now):
         }
     if maybe:
         names = " e ".join(s["name"] for s in maybe[:2])
+        if len(monitor["checking"]) >= 2:
+            next_check = "na próxima, feita do outro ponto, em até 5 minutos"
+        elif monitor["stopped"]:
+            next_check = "na próxima, em até 10 minutos"
+        else:
+            next_check = "na próxima, em até 5 minutos"
         return {
             "state": "slow",
             "headline": f"{names} pode estar fora do ar.",
-            "detail": "Uma verificação falhou. Confirmamos na próxima, "
-            "em até 5 minutos.",
+            "detail": f"Uma verificação falhou. Confirmamos {next_check}.",
         }
     if slow:
         headline = (
@@ -593,7 +746,8 @@ def api_status():
 @app.get("/api/incidents")
 def api_incidents():
     data = page_data()
-    return {k: data[k] for k in ("incidents", "unstable", "isolated", "gaps")}
+    keys = ("incidents", "unstable", "isolated", "gaps", "our_failures", "monitor")
+    return {k: data[k] for k in keys}
 
 
 @app.get("/healthz")

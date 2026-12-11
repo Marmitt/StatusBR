@@ -182,6 +182,9 @@
         Verificamos os serviços do governo federal a cada 5 minutos, de fora do governo,
         para você saber se o problema é seu ou deles.{% endif %}
       </p>
+      {% for p in monitor.stopped %}
+      <p class="apoio">O {{ p.name }} parou de verificar às {{ p.since|local_time }}. Enquanto isso, verificamos de um ponto só, e uma queda leva até 20 minutos para ser confirmada.</p>
+      {% endfor %}
     </div>
   </header>
 
@@ -200,6 +203,7 @@
               </span>
             </div>
             {% if s.state == "unstable" %}<p class="motivo">Falhou em {{ s.unstable.rate }}% das verificações desde {{ s.unstable.started_at|local_time }}{% if s.reason %}. Agora: {{ s.reason }}{% endif %}.</p>
+            {% elif s.one_place %}<p class="motivo">Falhou várias vezes, mas só nas verificações feitas pelo {{ s.one_place }}. Pelo outro ponto, responde normalmente.</p>
             {% elif s.reason %}<p class="motivo">Motivo: {{ s.reason }}.</p>{% endif %}
           </div>
           <div class="num resp">{{ s.response_ms|pt_seconds }}<small>tempo de resposta</small></div>
@@ -280,6 +284,16 @@
       </div>
       {% endif %}
 
+      {% if our_failures %}
+      <h2 class="secao">Falhas do nosso monitor</h2>
+      <p class="nota">Rodadas em que nenhum site respondeu a um dos nossos pontos de verificação. O problema era nosso (por exemplo, sem internet), não dos sites: não contam como queda nem entram na disponibilidade.</p>
+      <ul class="ocorrencias">
+        {% for p in our_failures %}
+        <li>{{ p.from|local_time }}, por {{ p.duration }}: nenhum site respondeu ao {{ p.place }}.</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+
       {% if gaps %}
       <h2 class="secao">Períodos sem dados</h2>
       <p class="nota">O próprio monitor ficou parado nestes períodos, então não sabemos o estado dos serviços. Eles não contam como queda.</p>
@@ -297,7 +311,11 @@
       Projeto independente, sem ligação com o governo. Um serviço está lento quando demora
       mais de 2 segundos para responder, e fora do ar quando não responde em 10 segundos ou devolve erro.
       Uma queda só é confirmada depois de duas verificações seguidas com falha, e as
-      durações têm precisão de 5 minutos. Um serviço que falha e volta três vezes ou mais,
+      durações têm precisão de 5 minutos.
+      {% if (monitor.checking + monitor.stopped)|length >= 2 %}Verificamos de dois pontos
+      da AWS em São Paulo, um servidor EC2 e o AWS Lambda, que se revezam: as duas
+      verificações de uma queda vêm uma de cada ponto. Uma rodada em que nenhum site
+      responde é tratada como falha nossa, não dos sites.{% endif %} Um serviço que falha e volta três vezes ou mais,
       com menos de uma hora entre as falhas, aparece como instável até passar uma hora sem falhas.
     </p>
     <p class="links">

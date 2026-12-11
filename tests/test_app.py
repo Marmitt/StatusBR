@@ -40,6 +40,8 @@ def page(sites=(), incidents=(), gaps=(), isolated=()):
         "isolated": list(isolated),
         "isolated_by_site": webapp.group_by_site(isolated, NOW),
         "gaps": list(gaps),
+        "monitor": {"checking": [], "stopped": []},
+        "our_failures": [],
     }
 
 
@@ -123,9 +125,18 @@ def test_build_page_marks_ongoing_and_finished_outages():
         "uptime": [(url, 10, 4, 10, 4)],
         "daily": [(url, NOW.date(), 10, 4)],
         "incidents": [
-            (url, started, NOW, 6, "ConnectTimeout: timed out", None, None),
-            (url, two_days, two_days, 3, None, 503, two_days + timedelta(minutes=15)),
-            (url, three_days, three_days, 1, "ReadTimeout: x", None, three_days + FIVE),
+            (url, started, NOW, 6, "ConnectTimeout: timed out", None, None, []),
+            (url, two_days, two_days, 3, None, 503, two_days + 3 * FIVE, []),
+            (
+                url,
+                three_days,
+                three_days,
+                1,
+                "ReadTimeout: x",
+                None,
+                three_days + FIVE,
+                [],
+            ),
         ],
         "gaps": [(NOW - timedelta(hours=5), NOW - timedelta(hours=3))],
     }
@@ -215,6 +226,8 @@ def test_json_endpoints(client):
         "unstable": [],
         "isolated": [],
         "gaps": [],
+        "our_failures": [],
+        "monitor": {"checking": [], "stopped": []},
     }
 
 
@@ -235,7 +248,7 @@ def test_unconfirmed_down_from_data():
         "latest": [(url, False, None, 10000, "ConnectTimeout: x", NOW)],
         "uptime": [(url, 2, 1, 2, 1)],
         "daily": [],
-        "incidents": [(url, NOW, NOW, 1, "ConnectTimeout: x", None, None)],
+        "incidents": [(url, NOW, NOW, 1, "ConnectTimeout: x", None, None, [])],
         "gaps": [],
     }
     result = webapp.build_page(data, NOW)
@@ -294,7 +307,7 @@ def test_name_in_title_and_no_status_code_when_up(client):
 
 def blip(url, at, error="ReadTimeout: x"):
     """One failed check followed by a good one: an isolated failure."""
-    return (url, at, at, 1, error, None, at + FIVE)
+    return (url, at, at, 1, error, None, at + FIVE, [])
 
 
 def isolated_data(incidents):
@@ -352,7 +365,7 @@ def outage(url, start, minutes, error="ConnectTimeout: x", status=None):
     end = None if minutes is None else start + timedelta(minutes=minutes)
     last = (end or NOW) - FIVE
     checks = max(2, round(((end or NOW) - start) / FIVE))
-    return (url, start, last, checks, error, status, end)
+    return (url, start, last, checks, error, status, end, [])
 
 
 def outage_data(incidents, down=()):
@@ -454,7 +467,9 @@ def replay(marks, upto, url=None, start=NIGHT_START):
             run.append((at, mark))
         elif run:
             status, error = (520, None) if run[0][1] == "X" else (None, "ReadTimeout")
-            streaks.append((url, run[0][0], run[-1][0], len(run), error, status, at))
+            streaks.append(
+                (url, run[0][0], run[-1][0], len(run), error, status, at, [])
+            )
             run = []
     at, mark = checks[-1]
     latest = (url, mark == ".", 200 if mark == "." else 520, 70, None, at)
@@ -535,3 +550,132 @@ def test_unstable_period_on_the_page(client):
     assert "23:18 até agora" in text
     assert "falhou 13 vezes; 52% das verificações falharam" in text
     assert "Falhas isoladas" not in html  # absorbed into the period
+
+
+# Two places taking turns. Marks: "." answered, "X" failed; position i is
+# checked at START + i * 5 min, by the server on even i and by Lambda on odd i.
+EC2, LAMBDA = "ec2-sa-east-1", "lambda-sa-east-1"
+START = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+
+
+def two_places(marks, places=(EC2, LAMBDA), last_seen=None):
+    url = webapp.SITES[0]["url"]
+    checks = [
+        (START + i * FIVE, m, places[i % len(places)]) for i, m in enumerate(marks)
+    ]
+    streaks, run = [], []
+    for at, mark, place in checks + [(None, ".", None)]:
+        if mark == "X":
+            run.append((at, place))
+        elif run:
+            seen = sorted({p for _, p in run})
+            streaks.append(
+                (url, run[0][0], run[-1][0], len(run), "ReadTimeout: x", None, at, seen)
+            )
+            run = []
+    at, mark, _ = checks[-1]
+    locations = []
+    for place in places:
+        times = [a for a, _, p in checks if p == place]
+        locations.append((place, times[0], (last_seen or {}).get(place, times[-1])))
+    data = {
+        "latest": [(url, mark == ".", 200 if mark == "." else None, 70, None, at)],
+        "uptime": [],
+        "daily": [],
+        "incidents": streaks,
+        "gaps": [],
+        "locations": locations,
+    }
+    return webapp.build_page(data, at + timedelta(minutes=1))
+
+
+def test_failing_from_one_place_only_is_not_unstable():
+    """The server fails the site every round; Lambda sees it answer in between.
+
+    The latest check is the server's failure: without the rule, the headline
+    would say "pode estar fora do ar" every other round.
+    """
+    page = two_places("X." * 6 + "X")
+    assert page["unstable"] == []
+    [s] = page["sites"]
+    assert s["state"] == "up"
+    assert s["one_place"] == "servidor (AWS EC2, São Paulo)"
+    assert s["reason"] is None
+    assert page["summary"]["headline"] == "Tudo no ar."
+    assert len(page["isolated"]) == 7  # still listed, not hidden
+
+
+def test_the_headline_stops_flipping_once_the_pattern_is_clear():
+    states = [two_places("X." * 6 + "X"[: i % 2])["summary"]["state"] for i in range(2)]
+    assert states == ["up", "up"]
+
+
+def test_failures_seen_from_both_places_are_still_unstable():
+    page = two_places("X..X" + "X.." * 3)  # server, then Lambda, then server...
+    assert len(page["unstable"]) == 1
+
+
+def test_with_one_place_running_the_old_rule_applies():
+    page = two_places("X." * 6, places=(EC2,))
+    assert len(page["unstable"]) == 1
+
+
+def test_a_failure_confirmed_from_the_other_place_is_an_outage():
+    page = two_places("X." * 4 + "XX")
+    [s] = page["sites"]
+    assert s["state"] != "up"
+    assert s["confirmed"]
+
+
+def test_a_place_that_stopped_is_announced():
+    marks = "." * 12
+    stale = {LAMBDA: START + 3 * FIVE}  # Lambda's last check: 45 minutes ago
+    page = two_places(marks, last_seen=stale)
+    assert page["monitor"]["checking"] == ["servidor (AWS EC2, São Paulo)"]
+    [stopped] = page["monitor"]["stopped"]
+    assert stopped["name"] == "AWS Lambda (São Paulo)"
+
+
+def test_maybe_down_says_when_the_next_check_comes():
+    sites = [site("a", "down", confirmed=False)]
+    both = {"checking": ["x", "y"], "stopped": []}
+    one = {"checking": ["x"], "stopped": [{"name": "y", "since": NOW}]}
+    assert (
+        "do outro ponto, em até 5 minutos"
+        in webapp.summarize(sites, NOW, both)["detail"]
+    )
+    assert "em até 10 minutos" in webapp.summarize(sites, NOW, one)["detail"]
+    assert "em até 5 minutos" in webapp.summarize(sites, NOW)["detail"]
+
+
+def test_our_failed_rounds_become_periods_per_place():
+    rows = [
+        (EC2, START, 5),
+        (EC2, START + 2 * FIVE, 5),  # the server's next round: same period
+        (EC2, START + 4 * FIVE, 5),
+        (LAMBDA, START + FIVE, 5),
+        (EC2, START + 20 * FIVE, 5),  # much later: a new period
+    ]
+    newest, *rest = webapp.our_failure_periods(rows)
+    assert (newest["place"], newest["rounds"]) == ("servidor (AWS EC2, São Paulo)", 1)
+    server = [p for p in rest if p["loc"] == EC2]
+    assert [(p["rounds"], p["duration"]) for p in server] == [(3, "25 min")]
+    assert [p["place"] for p in webapp.our_failure_periods([(None, START, 5)])] == [
+        "monitor"
+    ]
+
+
+def test_the_page_explains_two_places(client):
+    data = page([site("a", "up", one_place="AWS Lambda (São Paulo)", ok=False)])
+    data["monitor"] = {
+        "checking": ["servidor (AWS EC2, São Paulo)"],
+        "stopped": [{"name": "AWS Lambda (São Paulo)", "since": NOW}],
+    }
+    data["our_failures"] = webapp.our_failure_periods([(EC2, NOW, 5)])
+    html = client(data).get("/").text
+    assert "O AWS Lambda (São Paulo) parou de verificar às 09/12 às 12:00" in html
+    assert "só nas verificações feitas pelo AWS Lambda (São Paulo)" in html
+    assert "nenhum site respondeu ao servidor (AWS EC2, São Paulo)" in html
+    assert "Falhas do nosso monitor" in html
+    assert "Verificamos de dois pontos" in html
+    assert "Verificamos de dois pontos" not in client(page()).get("/").text

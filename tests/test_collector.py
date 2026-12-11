@@ -42,7 +42,18 @@ def raw(**changes):
 
 def test_a_round_from_the_lambda_is_accepted_and_labelled_by_us():
     rows = collector.parse(body(), LOCATION, NOW)
-    assert rows == [result() | {"location": LOCATION}]
+    assert rows == [result() | {"location": LOCATION, "round_failed": False}]
+
+
+def test_a_round_where_every_site_failed_is_marked_as_ours():
+    down = [
+        result(
+            url=s["url"], ok=False, status_code=None, error="ConnectError: x", edge=None
+        )
+        for s in SITES
+    ]
+    rows = collector.parse(body(*down), LOCATION, NOW)
+    assert {r["round_failed"] for r in rows} == {True}
 
 
 def test_a_failed_check_round_trips_too():

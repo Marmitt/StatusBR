@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 
 from dotenv import load_dotenv
 
-from checker import INSERT, LOCATION_PATTERN
+from checker import INSERT, LOCATION_PATTERN, mark_round
 from db import connect
 from sites import NAMES
 
@@ -69,7 +69,8 @@ def parse(body, location, now):
     rows = [parse_result(r, location, now) for r in results]
     if len({r["url"] for r in rows}) != len(rows):
         raise BadMessage("a site appears twice")
-    return rows
+    # One message is one round, so this place's round is known exactly.
+    return mark_round(rows)
 
 
 def parse_result(r, location, now):

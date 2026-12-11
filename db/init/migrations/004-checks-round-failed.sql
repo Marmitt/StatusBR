@@ -1,0 +1,12 @@
+-- 11 Dec 2026. TRUE when every site failed in the same round from the same
+-- place: our checker's problem (no internet, DNS), not every site going down
+-- at once. The other sites are the control group (IBGE postmortem).
+--
+-- Decided once, by whoever saves the round (checker.mark_round): the server's
+-- checker has its whole run, the collector has the whole SQS message, so both
+-- know the round exactly. The page then only filters. Working it out on every
+-- page load instead, from 5-minute clock slots, was 4.5x slower on 90 days of
+-- data, and guessed the rounds from the clock.
+--
+-- NULL for rows from before this change: never left out.
+ALTER TABLE checks ADD COLUMN IF NOT EXISTS round_failed BOOLEAN;

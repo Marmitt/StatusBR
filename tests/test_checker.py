@@ -129,3 +129,17 @@ def test_every_saved_result_says_where_it_ran(monkeypatch):
     checker.run_once(checker.location_from_env())
     assert saved
     assert {r["location"] for r in saved} == {"ec2-sa-east-1"}
+
+
+@pytest.mark.parametrize(
+    ("oks", "ours"),
+    [
+        ([False] * 5, True),  # nothing answered: our network, not 5 sites at once
+        ([False] * 4 + [True], False),  # one site answered: we were online
+        ([False] * 2, False),  # too few sites to tell
+        ([True] * 5, False),
+    ],
+)
+def test_a_round_where_every_site_failed_is_marked(oks, ours):
+    marked = checker.mark_round([{"url": str(i), "ok": ok} for i, ok in enumerate(oks)])
+    assert {r["round_failed"] for r in marked} == {ours}
