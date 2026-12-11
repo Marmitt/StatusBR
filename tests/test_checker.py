@@ -1,4 +1,6 @@
-from datetime import UTC, datetime, timedelta
+import re
+from datetime import datetime
+from pathlib import Path
 
 import httpx
 import pytest
@@ -71,12 +73,37 @@ def test_interval_is_never_below_five_minutes():
     assert checker.INTERVAL_SECONDS >= 300
 
 
-def test_wait_after_restart():
-    now = datetime.now(UTC)
-    assert checker.seconds_until_next(None, now) == 0
-    assert checker.seconds_until_next(now - timedelta(seconds=60), now) == 240
-    assert checker.seconds_until_next(now - timedelta(seconds=300), now) == 0
-    assert checker.seconds_until_next(now - timedelta(hours=1), now) == 0
+@pytest.mark.parametrize(
+    ("clock", "seconds"),
+    [
+        ("12:00:00", 600),  # exactly on a slot: the next one, never this again
+        ("12:03:20", 400),
+        ("12:09:59.500", 0.5),
+        ("23:55:00", 300),  # across midnight
+    ],
+)
+def test_the_checker_waits_for_its_next_slot_on_the_clock(clock, seconds):
+    now = datetime.fromisoformat(f"2026-12-12T{clock}+00:00")
+    assert checker.seconds_until_slot(now) == pytest.approx(seconds)
+
+
+def test_the_two_places_never_check_closer_than_five_minutes():
+    """The server's slots (here) against the Lambda's cron (in Terraform)."""
+    tf = (Path(__file__).parent.parent / "infra/main/second_location.tf").read_text()
+    start, step = map(
+        int, re.search(r"cron\((\d+)/(\d+) \* \* \* \? \*\)", tf).groups()
+    )
+    lambda_minutes = set(range(start, 60, step))
+    server_minutes = {
+        (checker.OFFSET_SECONDS + i * checker.INTERVAL_SECONDS) // 60 % 60
+        for i in range(3600 // checker.INTERVAL_SECONDS)
+    }
+    assert not lambda_minutes & server_minutes
+    minutes = sorted(lambda_minutes | server_minutes)
+    gaps = [
+        b - a for a, b in zip(minutes, minutes[1:] + [minutes[0] + 60], strict=True)
+    ]
+    assert min(gaps) >= 5, minutes
 
 
 @pytest.mark.parametrize(

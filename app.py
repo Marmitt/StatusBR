@@ -10,7 +10,6 @@ from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 from psycopg import sql
 
-from checker import INTERVAL_SECONDS
 from db import connect
 from probe import TIMEOUT_SECONDS
 from sites import NAMES, SITES
@@ -37,7 +36,10 @@ CONFIRM_FAILURES = 2  # one failed check could be our own network; two is an out
 # split one problem in two.
 FLAP_FAILURES = 3
 FLAP_CALM = timedelta(minutes=60)
-CHECK_EVERY = timedelta(seconds=INTERVAL_SECONDS)
+# Each site is checked once every 5 minutes, all places together (each place
+# every 10, taking turns). While only one place runs, it is every 10 minutes,
+# and counts based on this are a little high: accepted for that rare case.
+CHECK_EVERY = timedelta(minutes=5)
 # Where checks run from. With two places taking turns, a site is checked every
 # 5 minutes and each place every 10. A place that saved nothing for
 # PLACE_STALE (two missed rounds) has stopped; only places that checked in the

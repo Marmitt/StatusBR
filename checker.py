@@ -1,9 +1,9 @@
 import logging
+import math
 import os
 import re
 import signal
 import threading
-import time
 from datetime import UTC, datetime
 
 from dotenv import load_dotenv
@@ -12,8 +12,13 @@ from db import connect
 from probe import check
 from sites import SITES
 
-# Politeness rule: never check a site more often than every 5 minutes.
-INTERVAL_SECONDS = 300
+# Politeness rule: never check a site more often than every 5 minutes, all
+# places together. Two places take turns on the clock: this checker at :00,
+# :10, :20..., the Lambda at :05, :15... (its cron is in
+# infra/main/second_location.tf; a test checks the two never come closer than
+# 5 minutes). Each place on its own: every 10 minutes.
+INTERVAL_SECONDS = 600
+OFFSET_SECONDS = 0
 
 INSERT = """
     INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error, edge,
@@ -70,21 +75,17 @@ def run_once(location):
     )
 
 
-def seconds_until_next(last_checked_at, now):
-    """How long to wait so two checks are never closer than the interval.
+def seconds_until_slot(now):
+    """Seconds until this checker's next slot on the clock, strictly after now.
 
-    Matters after a restart: without it, a crash loop would hit the sites
-    again and again.
+    Strictly after: a checker that restarts, even in a crash loop, waits for
+    the next slot, so it never checks twice in one slot. (Before, it waited
+    for 5 minutes after the newest check in the database; with Lambda rows in
+    the same table, that would have timed itself against the other place.)
     """
-    if last_checked_at is None:
-        return 0
-    elapsed = (now - last_checked_at).total_seconds()
-    return max(0, INTERVAL_SECONDS - elapsed)
-
-
-def last_check_time():
-    with connect("CHECKER_USER", "CHECKER_PASSWORD") as conn:
-        return conn.execute("SELECT max(checked_at) FROM checks").fetchone()[0]
+    since = now.timestamp() - OFFSET_SECONDS
+    next_slot = (math.floor(since / INTERVAL_SECONDS) + 1) * INTERVAL_SECONDS
+    return next_slot - since
 
 
 def loop(location):
@@ -93,17 +94,20 @@ def loop(location):
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
 
-    wait = seconds_until_next(last_check_time(), datetime.now(UTC))
-    if wait:
-        log.info("last check was recent, waiting %.0f s before the first run", wait)
+    wait = seconds_until_slot(datetime.now(UTC))
+    log.info(
+        "checking from %s every %d min; first run in %.0f s",
+        location,
+        INTERVAL_SECONDS // 60,
+        wait,
+    )
     while not stop.wait(wait):
-        started = time.monotonic()
         try:
             run_once(location)
         except Exception:
             # A database hiccup must not stop the monitor.
-            log.exception("run failed, will try again next interval")
-        wait = max(0, INTERVAL_SECONDS - (time.monotonic() - started))
+            log.exception("run failed, will try again at the next slot")
+        wait = seconds_until_slot(datetime.now(UTC))
     log.info("stopped")
 
 
