@@ -89,7 +89,7 @@ count every check.
 Polite to the sites (one request per site per five minutes, with a
 User-Agent that says who we are) and cheap. Limitation: with one location I
 cannot always tell "the site is down" from "my server's network is down". A
-second location is planned.
+second location is planned. (Done on 11 Dec 2026: see 20 and 21.)
 
 ### 11. Moving image tags, rebuilt with `--pull` on every deploy
 
@@ -188,3 +188,71 @@ down-migrations for a schema of one table, so it is not worth it yet;
 re-runnable files replace the version table. Changes must be additive, so the
 code running during a deploy, or after a rollback, keeps working. Revisit when
 the sign-up API adds more tables.
+
+### 20. A second location: a Lambda, not a second server or all-serverless
+
+The second checker is a Lambda in sa-east-1, started by EventBridge
+Scheduler. It runs outside the VPC: inside, it would need a NAT gateway to
+reach the internet (about $35/month). It sends each round to an SQS queue,
+and a collector on the server saves it, so the database stays private and
+results wait in the queue (4 days) if the server is down. Measured: about
+7 seconds and 93 MB per run, so a month is about 1% of Lambda's free compute
+(about $0.06 at full price). A second server would cost $6-16/month plus
+$3.65 for its public IP.
+
+Why not move everything to serverless: the database. RDS starts at about
+$25/month, Aurora Serverless has a minimum charge, and DynamoDB would mean
+rewriting the SQL history queries. Short scheduled jobs suit serverless; the
+parts that must always be on suit one small server.
+
+The queue delivers at least once, so a round can arrive twice: a unique key
+on (location, url, checked_at) with `ON CONFLICT DO NOTHING` makes that
+harmless, and the collector deletes a message only after saving it. A
+message refused three times goes to a dead-letter queue, with an alarm.
+Retries are off on the schedule and the Lambda: a retry would check the
+sites again too soon. Limit: both places are AWS São Paulo, so this catches
+a broken checker, not a problem in AWS's own network there.
+
+### 21. Two places take turns on one clock
+
+The server checks at :00, :10, ... and the Lambda at :05, :15, ..., so each
+site still gets one request every 5 minutes in total (rule 10), and "two
+failures in a row" is one failure from each place: a confirmation from a
+second place, not just a repeat. Failures seen from only one place, while
+the other was working, are labelled as such and do not turn the headline
+red. If one place stops, the page says so and checks from the other
+continue every 10 minutes. A test reads the Lambda's schedule from Terraform
+and fails if the two places come closer than 5 minutes.
+
+### 22. The collector gets a queue-only role for one hour, not the server's role
+
+The server's own role can read the database passwords, so containers are
+kept away from it (instance metadata hop limit 1). A host timer assumes a
+role that can only read and delete messages on the one queue, every 30
+minutes, for 1 hour, and writes the credentials to a memory-only file that
+only the collector's user can read. boto3 reads it through
+`credential_process` and picks up each new copy without a restart. A leaked
+copy is good for at most an hour, on one queue. A queue policy also denies
+everyone else: only the Lambda's role may send, only this role may receive.
+
+### 23. "Our failure" is marked when a round is written, not worked out when read
+
+If every site fails in the same round, the problem is almost certainly on
+our side (network, DNS, the checker), with the other sites as the control
+group. Working that out at read time, by grouping two places' checks into
+rounds, took the page's queries from 0.27 s to 9.5 s on 130,000 rows, and
+still 1.2 s after tuning. Marking the round when it is saved (a
+`round_failed` column) brought them back to 0.31 s. Such rounds are listed
+as the monitor's failures and kept out of the services' uptime.
+
+### 24. An emergency brake at $19, because AWS has no hard cap
+
+AWS bills whatever runs; budgets only warn. An AWS Budgets action stops the
+server when the month's real spend reaches 95% of $20, with a role that can
+stop only this instance, only through Systems Manager. 95% and not 100%
+because billing data reaches Budgets a few hours late. It stops, never
+deletes: the disk and IP keep billing (about $0.20/day) and nothing is lost.
+Restarting is a human decision, after reading the bill. Free (the first 62
+action-enabled budget-days a month cost nothing). A normal month is about
+$17.50, so it should never fire; the main risk it covers is a forgotten
+change, such as staying on t4g.small after its free trial.

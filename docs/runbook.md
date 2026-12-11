@@ -95,6 +95,18 @@ never let both check every 5 minutes at once (two checks 2 minutes apart).
    minutes each site is checked every 10 minutes: fine.
 3. Check: `systemctl status statusbr-collector-creds.timer`,
    `docker compose logs collector` ("collecting lambda-sa-east-1 results").
+   From the laptop, with no shell on the server: the collector's role was
+   taken (CloudTrail `AssumeRole` on `statusbr-collector`), and the queue's
+   `NumberOfEmptyReceives` is about 3 a minute (one long poll every 20 s). If
+   it stays at 0, the collector is not reaching SQS: read its log. On 11 Dec
+   2026 this caught a missing region before the Lambda was switched on.
+
+   ```bash
+   aws cloudwatch get-metric-statistics --region sa-east-1 --namespace AWS/SQS \
+     --metric-name NumberOfEmptyReceives --statistics Sum --period 60 \
+     --dimensions Name=QueueName,Value=statusbr-lambda-results \
+     --start-time "$(date -u -v-15M +%Y-%m-%dT%H:%M:%SZ)" --end-time "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+   ```
 4. Set `lambda_checker_enabled = true` in `terraform.tfvars`, plan, apply.
    At the next :05 the Lambda runs; its rows appear with
    `location = 'lambda-sa-east-1'`.
