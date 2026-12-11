@@ -16,9 +16,10 @@ up, slow or down, with their history.
   and an IBGE API, in plain Portuguese, with the reason when something fails
   (timeout, DNS, certificate, server error).
 - **Tells "the site is down" from "my checker is broken".** One failed check
-  is shown as an isolated failure, two in a row as an outage. When the monitor
-  itself stops, the page says so and the gap is shown as "no data", never as
-  government downtime.
+  is shown as an isolated failure, two in a row as an outage, and a service
+  that keeps failing and coming back as unstable, instead of a headline that
+  swings between red and green. When the monitor itself stops, the page says
+  so and the gap is shown as "no data", never as government downtime.
 - **Keeps history:** 90 days of daily bars, 30-day uptime and a list of
   outages.
 - **Watches itself:** if checks stop, the site stops answering, backups stop
@@ -69,7 +70,7 @@ Every choice, what was rejected and what it costs:
 Every pull request and every push to `main` runs the first three jobs. The
 deploy runs only on `main`, and only after the other three pass.
 
-1. **Lint and test:** Ruff and 66 pytest tests, including SQL tests against a
+1. **Lint and test:** Ruff and 88 pytest tests, including SQL tests against a
    real Postgres built from the project's own image, then a smoke test of the
    running container.
 2. **Security scans:** pip-audit (Python packages), detect-secrets, ShellCheck,

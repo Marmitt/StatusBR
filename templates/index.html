@@ -26,7 +26,8 @@
     /* The one bold element: the whole top band takes the colour of the answer. */
     .resposta { padding: clamp(2rem, 6vw, 4.5rem) 1.25rem clamp(2rem, 5vw, 3.5rem); }
     .resposta.up    { background: var(--no-ar); color: #fff; }
-    .resposta.slow  { background: var(--lento); color: #231800; }
+    .resposta.slow,
+    .resposta.unstable { background: var(--lento); color: #231800; }
     .resposta.down  { background: var(--fora);  color: #fff; }
     .resposta.stale,
     .resposta.none  { background: var(--tinta-suave); color: #fff; }
@@ -57,7 +58,8 @@
     .estado { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.15rem; font-size: 0.9375rem; }
     .lampada { width: 0.75rem; height: 0.75rem; border-radius: 50%; flex: none; background: currentColor; }
     .estado.up   { color: var(--no-ar); }
-    .estado.slow { color: #8a5a00; }
+    .estado.slow,
+    .estado.unstable { color: #8a5a00; }
     .estado.down { color: var(--fora); }
     .estado .texto { color: var(--tinta); }
     .motivo { margin: 0.35rem 0 0; font-size: 0.9375rem; max-width: 36rem; }
@@ -130,7 +132,11 @@
     .faixa i.queda { top: -0.125rem; bottom: -0.125rem; min-width: 3px; margin-left: 0; background: var(--fora); }
     .horas { font-variant-numeric: tabular-nums; }
     .horas.quedas time { display: block; }
-    .junto { white-space: nowrap; }  /* a line may break between the times and the duration, not inside */
+    .junto { white-space: nowrap; }
+    /* Unstable periods: an amber bar, and how often it failed under the times. */
+    .faixa i.instavel { top: -0.125rem; bottom: -0.125rem; min-width: 3px; margin-left: 0; background: var(--lento); }
+    .instavel-nota { display: block; color: var(--tinta-suave); font-size: 0.875rem; font-weight: 400; }
+    .instavel-agora, .num small.instavel-agora { color: #8a5a00; font-weight: 650; }  /* a line may break between the times and the duration, not inside */
     .num small.agora { color: var(--fora); font-weight: 650; }
     .horas .agora { color: var(--fora); font-weight: 650; }
     .dias-falha .regua-dia { padding-top: 0; font-size: 0.75rem; color: var(--tinta-suave); }
@@ -190,10 +196,11 @@
             <div class="estado {{ s.state }}">
               <span class="lampada" aria-hidden="true"></span>
               <span class="texto">
-                {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% elif s.confirmed %}Fora do ar{% else %}Falhou na última verificação{% endif %}
+                {% if s.state == "up" %}No ar{% elif s.state == "slow" %}Lento{% elif s.state == "unstable" %}Instável{% elif s.confirmed %}Fora do ar{% else %}Falhou na última verificação{% endif %}
               </span>
             </div>
-            {% if s.reason %}<p class="motivo">Motivo: {{ s.reason }}.</p>{% endif %}
+            {% if s.state == "unstable" %}<p class="motivo">Falhou em {{ s.unstable.rate }}% das verificações desde {{ s.unstable.started_at|local_time }}{% if s.reason %}. Agora: {{ s.reason }}{% endif %}.</p>
+            {% elif s.reason %}<p class="motivo">Motivo: {{ s.reason }}.</p>{% endif %}
           </div>
           <div class="num resp">{{ s.response_ms|pt_seconds }}<small>tempo de resposta</small></div>
           <div class="num">{{ s.uptime_30d|pt_percent }}<small>no ar em 30 dias</small></div>
@@ -211,22 +218,22 @@
       <p>Ainda sem verificações. A primeira rodada acontece em até 5 minutos.</p>
       {% endif %}
 
-      <h2 class="secao">Quedas nos últimos 30 dias</h2>
+      <h2 class="secao">Quedas e instabilidade nos últimos 30 dias</h2>
       {% if incidents_by_site %}
-      <p class="nota">Duas ou mais verificações seguidas falharam. Abra um serviço para ver os dias, os horários e quanto tempo cada queda durou.</p>
+      <p class="nota">Queda: duas ou mais verificações seguidas falharam. Instável: o serviço falhou e voltou três vezes ou mais, com menos de uma hora entre as falhas. Abra um serviço para ver os dias, os horários e quanto tempo durou.</p>
       <div class="grupos">
         {% for s in incidents_by_site %}
-        <details class="servico"{% if s.ongoing %} open{% endif %}>
+        <details class="servico"{% if s.ongoing or s.unstable_now %} open{% endif %}>
           <summary>
             <span class="quem">{{ s.name }}</span>
-            <span class="num">{{ s.count }} {{ "queda" if s.count == 1 else "quedas" }}{% if s.ongoing %}<small class="agora">fora do ar agora</small>{% else %}<small>{{ s.down_for }} fora do ar</small>{% endif %}</span>
+            <span class="num">{% if s.outages %}{{ s.outages }} {{ "queda" if s.outages == 1 else "quedas" }}{% endif %}{% if s.outages and s.unstable %}, {% endif %}{% if s.unstable %}{{ s.unstable }} {{ "período instável" if s.unstable == 1 else "períodos instáveis" }}{% endif %}{% if s.ongoing %}<small class="agora">fora do ar agora</small>{% elif s.unstable_now %}<small class="instavel-agora">instável agora</small>{% else %}<small>{% if s.outages %}{{ s.down_for }} fora do ar{% endif %}{% if s.outages and s.unstable %} · {% endif %}{% if s.unstable %}{{ s.unstable_for }} instável{% endif %}</small>{% endif %}</span>
           </summary>
           <ul class="dias-falha">
             {% for d in s.days %}
             <li>
               <span class="data">{{ d.label }}</span>
-              <span class="faixa" aria-hidden="true">{% for o in d.marks %}<i class="queda" style="left: {{ o.position }}%; width: {{ o.width }}%"></i>{% endfor %}</span>
-              <span class="horas quedas">{% for o in d.marks %}<time datetime="{{ o.iso }}" title="{{ o.reason or 'motivo desconhecido' }}{% if o.error %} ({{ o.error }}){% endif %}"{% if o.ongoing %} class="agora"{% endif %}><span class="junto">{% if o.ongoing %}{{ o.time }} até agora{% elif o.end is none %}{{ o.time }} até o fim dos dados{% elif o.same_day %}{{ o.time }}–{{ o.end }}{% else %}{{ o.time }} até {{ o.end }}{% endif %}</span> <span class="junto">({{ o.duration }})</span></time>{% endfor %}</span>
+              <span class="faixa" aria-hidden="true">{% for o in d.marks %}<i class="{{ 'instavel' if o.kind == 'instavel' else 'queda' }}" style="left: {{ o.position }}%; width: {{ o.width }}%"></i>{% endfor %}</span>
+              <span class="horas quedas">{% for o in d.marks %}<time datetime="{{ o.iso }}" title="{{ o.reason or 'motivo desconhecido' }}{% if o.error %} ({{ o.error }}){% endif %}"{% if o.ongoing %} class="{{ 'instavel-agora' if o.kind == 'instavel' else 'agora' }}"{% endif %}><span class="junto">{% if o.ongoing %}{{ o.time }} até agora{% elif o.end is none %}{{ o.time }} até o fim dos dados{% elif o.same_day %}{{ o.time }}–{{ o.end }}{% else %}{{ o.time }} até {{ o.end }}{% endif %}</span> <span class="junto">({{ o.duration }})</span>{% if o.kind == 'instavel' %}<span class="instavel-nota">instável: falhou {{ o.streaks }} vezes; {{ o.rate }}% das verificações falharam</span>{% endif %}</time>{% endfor %}</span>
             </li>
             {% endfor %}
             <li class="regua-dia" aria-hidden="true"><span></span><span class="horas-escala"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></span></li>
@@ -290,7 +297,8 @@
       Projeto independente, sem ligação com o governo. Um serviço está lento quando demora
       mais de 2 segundos para responder, e fora do ar quando não responde em 10 segundos ou devolve erro.
       Uma queda só é confirmada depois de duas verificações seguidas com falha, e as
-      durações têm precisão de 5 minutos.
+      durações têm precisão de 5 minutos. Um serviço que falha e volta três vezes ou mais,
+      com menos de uma hora entre as falhas, aparece como instável até passar uma hora sem falhas.
     </p>
     <p class="links">
       <a href="/api/status">Dados em JSON</a>

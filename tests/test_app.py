@@ -35,6 +35,7 @@ def page(sites=(), incidents=(), gaps=(), isolated=()):
         "sites": sites,
         "summary": webapp.summarize(sites, NOW),
         "incidents": list(incidents),
+        "unstable": [],
         "incidents_by_site": webapp.group_by_site(incidents, NOW),
         "isolated": list(isolated),
         "isolated_by_site": webapp.group_by_site(isolated, NOW),
@@ -211,6 +212,7 @@ def test_json_endpoints(client):
     assert c.get("/api/status").json()[0]["name"] == "a"
     assert c.get("/api/incidents").json() == {
         "incidents": [],
+        "unstable": [],
         "isolated": [],
         "gaps": [],
     }
@@ -418,7 +420,7 @@ def test_outage_section_opens_only_for_a_site_that_is_down_now(client):
         down={inss},
     )
     html = client(webapp.build_page(data, NOW)).get("/").text
-    quedas = html[html.index("Quedas nos últimos 30 dias") : html.index("<footer")]
+    quedas = html[html.index("Quedas e instabilidade") : html.index("<footer")]
     assert quedas.count('<details class="servico">') == 1  # gov.br: closed
     assert quedas.count('<details class="servico" open>') == 1  # INSS: down now
     text = re.sub(r"<[^>]+>", "", quedas)
@@ -429,3 +431,107 @@ def test_outage_section_opens_only_for_a_site_that_is_down_now(client):
     assert "Nenhuma queda confirmada" not in html
     assert evil not in html
     assert "<script>" not in html
+
+
+# The IBGE API, night of 10-11 Dec 2026, one check every 5 minutes from 22:33
+# Brasília, as recorded by the live checker (X = HTTP 520, T = timeout), plus
+# six calm checks after the data ends, to see the page settle.
+IBGE_NIGHT = (
+    ".........XXXX..XXX..X.X.....X.XXXX.X.T.......X.XXX.XXX..X.XX"
+    "XX.XX...XX.XX.XX..XX.X..X....X.X.X...XXXXXX.XX.X.XX........."
+    "......"
+)
+NIGHT_START = datetime(2026, 12, 11, 1, 33, tzinfo=UTC)  # 22:33 Brasília
+
+
+def replay(marks, upto, url=None, start=NIGHT_START):
+    """The page's data right after check number `upto`, as the database has it."""
+    url = url or webapp.SITES[4]["url"]
+    checks = [(start + i * FIVE, m) for i, m in enumerate(marks[: upto + 1])]
+    streaks, run = [], []
+    for at, mark in checks + [(None, ".")]:  # the sentinel closes a last streak
+        if mark != ".":
+            run.append((at, mark))
+        elif run:
+            status, error = (520, None) if run[0][1] == "X" else (None, "ReadTimeout")
+            streaks.append((url, run[0][0], run[-1][0], len(run), error, status, at))
+            run = []
+    at, mark = checks[-1]
+    latest = (url, mark == ".", 200 if mark == "." else 520, 70, None, at)
+    data = {"latest": [latest], "uptime": [], "daily": [], "incidents": streaks}
+    return webapp.build_page(data | {"gaps": []}, at + timedelta(minutes=1))
+
+
+def test_the_ibge_night_is_one_unstable_period_not_27_events():
+    page = replay(IBGE_NIGHT, len(IBGE_NIGHT) - 1)
+    [period] = page["unstable"]
+    assert period["started_at"] == NIGHT_START + 9 * FIVE  # 23:18
+    assert period["recovered_at"] == NIGHT_START + 111 * FIVE  # 07:48
+    assert period["duration"] == "8 h 30 min"
+    assert (period["failed_checks"], period["checks"], period["rate"]) == (54, 102, 53)
+    assert period["streaks"] == 27
+    # On the page: one row, no separate outages or one-off failures.
+    [group] = page["incidents_by_site"]
+    assert (group["unstable"], group["outages"]) == (1, 0)
+    assert group["unstable_for"] == "8 h 30 min"
+    assert page["isolated_by_site"] == []
+    # /api/incidents keeps every streak.
+    assert len(page["incidents"]) + len(page["isolated"]) == 27
+    assert page["summary"]["state"] == "up"  # 60 calm minutes after 07:48
+
+
+def test_replaying_the_ibge_night_the_headline_stops_flapping():
+    states = [replay(IBGE_NIGHT, i)["summary"]["state"] for i in range(len(IBGE_NIGHT))]
+    changes = [(i, s) for i, s in enumerate(states) if i and s != states[i - 1]]
+    # Before: 68 changes. Now the first two outages still look like outages,
+    # the third failure (00:13) makes it "instável", and that holds until 08:48.
+    assert [state for _, state in changes] == [
+        "slow",  # 23:18 one failure: "pode estar fora do ar"
+        "down",  # 23:23 confirmed outage
+        "up",  # 23:38
+        "slow",  # 23:48
+        "down",  # 23:53
+        "up",  # 00:03
+        "unstable",  # 00:13 third failure in under an hour
+        "up",  # 08:48, after 60 minutes without a failure
+    ]
+    at = [NIGHT_START + i * FIVE for i, _ in changes]
+    assert at[-2] == datetime(2026, 12, 11, 3, 13, tzinfo=UTC)  # 00:13 Brasília
+    assert at[-1] == datetime(2026, 12, 11, 11, 48, tzinfo=UTC)  # 08:48 Brasília
+
+
+def test_unstable_headline_says_how_often_it_failed():
+    summary = replay(IBGE_NIGHT, 60)["summary"]  # 03:33
+    assert summary["state"] == "unstable"
+    assert summary["headline"] == "IBGE, API de localidades está instável."
+    assert "desde 10/12 às 23:18" in summary["detail"]
+    assert "60 minutos sem falhas" in summary["detail"]
+
+
+def test_an_unstable_site_that_stays_down_for_an_hour_is_down():
+    marks = "X.X." + "X" * 11  # third failure, now 11 in a row: 55 minutes
+    assert replay(marks, len(marks) - 1)["summary"]["state"] == "unstable"
+    marks += "X"  # 12 failures in a row: a full hour
+    assert replay(marks, len(marks) - 1)["summary"]["state"] == "down"
+
+
+def test_two_close_outages_are_still_two_outages():
+    marks = "XX..XX" + "." * 20
+    page = replay(marks, len(marks) - 1)
+    assert page["unstable"] == []
+    [group] = page["incidents_by_site"]
+    assert group["outages"] == 2
+
+
+def test_unstable_period_on_the_page(client):
+    html = client(replay(IBGE_NIGHT, 60)).get("/").text  # 03:33, still unstable
+    assert "Instável" in html
+    assert "está instável" in html
+    quedas = html[html.index("Quedas e instabilidade") : html.index("<footer")]
+    text = re.sub(r"<[^>]+>", "", quedas)
+    assert '<details class="servico" open>' in quedas
+    assert "1 período instável" in text
+    assert "instável agora" in text
+    assert "23:18 até agora" in text
+    assert "falhou 13 vezes; 52% das verificações falharam" in text
+    assert "Falhas isoladas" not in html  # absorbed into the period

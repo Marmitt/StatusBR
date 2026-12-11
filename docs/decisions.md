@@ -73,6 +73,17 @@ minutes apart) is shown as an outage; a single failure is listed apart as an
 isolated failure but still lowers uptime. Periods when my monitor was down are
 shown as "no data", never as government downtime.
 
+A service that keeps failing and coming back is a third case: three or more
+failures, each less than an hour after the last recovery, are one "unstable"
+period, which ends only after an hour with no failure. Without that, the IBGE
+API's night of 10-11 Dec 2026 was 27 separate events and the headline changed
+68 times; replayed with the rule, it is one period and 8 changes (a test
+replays that night check by check). The hour comes from the data: the longest
+calm stretch inside that night was 35 minutes. The one-hour wait before
+saying "back to normal" is hysteresis, the same idea as flap detection in
+Nagios or the `for:` duration on Prometheus alerts. Uptime numbers still
+count every check.
+
 ### 10. Check every 5 minutes, from one place (for now)
 
 Polite to the sites (one request per site per five minutes, with a
