@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 OUT = HERE.parent / "img" / "architecture.svg"
-W, H = 1000, 830
+W, H = 1200, 830
 
 INK = "#232F3E"  # AWS "squid ink": text, lines and number badges
 SOFT = "#545B64"  # edge labels
@@ -92,11 +92,11 @@ def arrow(points, label=None, at=None, number=None, dashed=False):
 
 
 # Boxes, outermost first, so inner ones are drawn on top.
-group(150, 130, 825, 685, "AWS-Cloud-logo_32", "AWS Cloud", INK)
+group(150, 130, 1025, 685, "AWS-Cloud-logo_32", "AWS Cloud", INK)
 group(
     170,
     172,
-    785,
+    985,
     625,
     "Region_32",
     "Region sa-east-1 (São Paulo)",
@@ -125,7 +125,7 @@ icon("Res_Amazon-VPC_Internet-Gateway_48", 650, 222, 40)
 text(678, 212, "Internet gateway", size=12, anchor="start", color=SOFT)
 arrow([(650, 242), (650, 368)])
 
-# Inside the server: four containers and the host's timers.
+# Inside the server: five containers and the host's timers.
 node(
     "Res_Amazon-Elastic-Container-Service_Container-1_48", 650, 390, "Caddy (HTTPS)", 40
 )
@@ -136,20 +136,23 @@ node(
 node("Res_Database_48_Light", 840, 510, "Postgres 17", 40)
 arrow([(650, 432), (650, 486)])
 arrow([(674, 510), (814, 510)], "read only", (744, 502, "middle"))
-arrow([(840, 432), (840, 486)], "insert only", (848, 464, "start"))
+arrow([(840, 432), (840, 486)], "insert only", (832, 464, "end"))
 node(
     "Res_Gear_48_Light",
     650,
     640,
-    ["systemd timers", "backup, health report"],
+    ["systemd timers:", "backup, health,", "queue credentials"],
     40,
     "right",
 )
 
-# 2. The checker asks each government service every 5 minutes.
+# 2. The server's checker asks each government service at :00, :10, ...
 node("Res_Globe_48_Light", 840, 52, "5 government services")
 arrow(
-    [(840, 368), (840, 100)], "HTTPS, every 5 min", (857, 116, "start"), (2, (840, 112))
+    [(840, 368), (840, 100)],
+    "HTTPS, every 10 min (:00)",
+    (857, 116, "start"),
+    (2, (840, 112)),
 )
 
 # 3. A push to main: GitHub gets a 15-minute role and Systems Manager deploys.
@@ -193,7 +196,35 @@ arrow(
 arrow([(364, 735), (266, 735)], "alarm", (315, 727, "middle"))
 arrow([(214, 735), (92, 735)], "email", (121, 727, "middle"))
 
-TITLE = "StatusBR architecture on AWS: visitors, checks, deploys, backups and alarms"
+# 6. Second location: a Lambda outside the VPC checks at :05, :15, ... and
+# queues its results; the collector on the server saves them. Together each
+# site is checked every 5 minutes, from two places.
+node(
+    "Res_Amazon-EventBridge_Scheduler_48",
+    1045,
+    250,
+    ["EventBridge Scheduler", ":05, :15, :25 ..."],
+)
+node("Arch_AWS-Lambda_48", 1045, 390, ["Lambda checker", "(outside the VPC)"])
+node(
+    "Arch_Amazon-Simple-Queue-Service_48", 1045, 640, ["SQS queue", "(+ dead letters)"]
+)
+arrow([(1045, 314), (1045, 364)])
+arrow(
+    [(1069, 390), (1120, 390), (1120, 52), (866, 52)],
+    "HTTPS, every 10 min (:05)",
+    (990, 44, "middle"),
+    (6, (1120, 112)),
+)
+arrow([(1045, 454), (1045, 614)], "results", (1053, 540, "start"))
+node("Res_Amazon-Elastic-Container-Service_Container-1_48", 840, 640, "collector", 40)
+arrow([(1019, 640), (862, 640)], "long poll", (975, 632, "middle"))
+arrow([(840, 618), (840, 558)], "insert only", (832, 594, "end"))
+
+TITLE = (
+    "StatusBR architecture on AWS: visitors, checks from two places, deploys, "
+    "backups and alarms"
+)
 ARROWHEAD = (
     '<marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '
     f'markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" '

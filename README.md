@@ -1,8 +1,8 @@
 # StatusBR
 
 A public reliability monitor for Brazilian government services. It checks
-five services every 5 minutes from São Paulo and publishes whether they are
-up, slow or down, with their history.
+five services every 5 minutes from two places in São Paulo, taking turns, and
+publishes whether they are up, slow or down, with their history.
 
 **Live: https://18-230-1-232.sslip.io** (running on AWS since 9 Dec 2026)
 
@@ -18,8 +18,10 @@ up, slow or down, with their history.
 - **Tells "the site is down" from "my checker is broken".** One failed check
   is shown as an isolated failure, two in a row as an outage, and a service
   that keeps failing and coming back as unstable, instead of a headline that
-  swings between red and green. When the monitor itself stops, the page says
-  so and the gap is shown as "no data", never as government downtime.
+  swings between red and green. Two places check in turns: a failure seen
+  from only one of them is labelled so, and a round where every site failed
+  at once is counted as the monitor's failure, not the government's. When
+  the monitor stops, the page says so and the gap is shown as "no data".
 - **Keeps history:** 90 days of daily bars, 30-day uptime and a list of
   outages.
 - **Watches itself:** if checks stop, the site stops answering, backups stop
@@ -27,14 +29,14 @@ up, slow or down, with their history.
 
 ## Architecture
 
-![StatusBR on AWS: visitors reach Caddy on one EC2 server through the internet gateway; the checker calls five government services; GitHub Actions deploys through an OIDC role and Systems Manager; nightly backups go to S3; CloudWatch alarms email through SNS](docs/img/architecture.svg)
+![StatusBR on AWS: visitors reach Caddy on one EC2 server through the internet gateway; the server's checker and a Lambda take turns checking five government services, the Lambda's results reach the server through an SQS queue; GitHub Actions deploys through an OIDC role and Systems Manager; nightly backups go to S3; CloudWatch alarms email through SNS](docs/img/architecture.svg)
 
 1. **Visitors** reach the page over HTTPS through the internet gateway. Caddy
    holds the certificate. The web app reads the database with a read-only
    user and caches the page for 30 seconds.
-2. **Checks:** every 5 minutes (never more often, to be polite) the checker
-   asks each government service and saves one row per check, with an
-   insert-only user.
+2. **Checks:** each service is asked every 5 minutes in total, never more
+   often, to be polite. The server's checker takes :00, :10, ... and saves one
+   row per check with an insert-only user.
 3. **Deploys:** a push to `main` that passes lint, tests and scans gets a
    15-minute AWS role through OIDC. Systems Manager deploys that exact commit,
    and the server rolls back by itself if the new containers are unhealthy.
@@ -44,6 +46,12 @@ up, slow or down, with their history.
 5. **Alarms:** every 5 minutes the server sends four health numbers to
    CloudWatch, and an alarm emails through SNS. A server that stops reporting
    counts as down.
+6. **Second location:** EventBridge Scheduler starts a Lambda at :05, :15, ...
+   It runs outside the VPC, so it needs no NAT gateway, and puts each round on
+   an SQS queue. The collector on the server long-polls the queue with a
+   queue-only role that lasts one hour, saves each round, then deletes it. A
+   unique key makes a message delivered twice harmless. A message refused
+   three times goes to a dead-letter queue, and an alarm.
 
 Everything in AWS is Terraform, with the state in S3. The diagram is drawn by
 [docs/architecture/build.py](docs/architecture/build.py) with the official
@@ -56,6 +64,7 @@ AWS Architecture Icons.
 | Checker and page | Python 3.12, httpx, FastAPI, Jinja2 | Small, testable, one language |
 | Database | Postgres 17 in a container | RDS's smallest instance is about $25/month, more than the whole budget |
 | Server | One EC2 t4g.small (ARM), Docker Compose | Cheapest setup that runs everything; ARM is 20% cheaper than x86 |
+| Second location | Lambda (ARM), EventBridge Scheduler, SQS | About 7 seconds of work every 10 minutes: 1% of Lambda's free tier. A second server would cost $10+/month |
 | HTTPS | Caddy, Let's Encrypt, sslip.io name | Free certificate that renews itself; no domain needed |
 | Infrastructure | Terraform, state in S3 with its native lock | Reproducible; no DynamoDB table needed |
 | CI/CD | GitHub Actions, OIDC, Systems Manager | No AWS keys stored anywhere; no SSH |
@@ -70,10 +79,11 @@ Every choice, what was rejected and what it costs:
 Every pull request and every push to `main` runs the first three jobs. The
 deploy runs only on `main`, and only after the other three pass.
 
-1. **Lint and test:** Ruff and 88 pytest tests, including SQL tests against a
+1. **Lint and test:** Ruff and 166 pytest tests, including SQL tests against a
    real Postgres built from the project's own image, then a smoke test of the
    running container.
-2. **Security scans:** pip-audit (Python packages), detect-secrets, ShellCheck,
+2. **Security scans:** pip-audit (Python packages, the Lambda's too),
+   detect-secrets, ShellCheck, a reproducible build of the Lambda package,
    `terraform validate`, and checkov over Terraform, Dockerfiles and the
    workflow itself.
 3. **Images:** builds the production images and scans them with Trivy.
@@ -93,6 +103,10 @@ packages, Terraform providers and actions up to date.
   cannot run arbitrary commands.
 - **Least privilege inside too.** The checker can only insert, and the web app
   can only read. The server can only add backups, not read or delete them.
+  The Lambda can only send to its queue, and only the collector can read
+  from it (a queue policy, HTTPS only). The collector never sees the server's
+  own role: a host timer hands it credentials for that one queue, valid for
+  an hour.
   Every container runs as non-root, with a read-only filesystem and no Linux
   capabilities.
 - **Secrets** are random, generated by Terraform and stored encrypted in SSM
@@ -103,7 +117,10 @@ packages, Terraform providers and actions up to date.
 
 ## Cost
 
-Budget: $20/month, with AWS budget alerts at 25% and 100%.
+Budget: $20/month, with AWS budget emails at 25%, 100% and when the forecast
+passes 100%. AWS has no hard spending cap, so there is an emergency brake: at
+$19 of real spend, an AWS Budgets action stops the server by itself. It reacts
+a few hours late, and the disk and IP keep billing (about $0.20/day).
 
 | | Per month |
 |---|---|
@@ -111,6 +128,7 @@ Budget: $20/month, with AWS budget alerts at 25% and 100%.
 | Public IPv4 address | $3.65 |
 | 12 GB encrypted disk | $1.82 |
 | S3, CloudWatch, SNS, Systems Manager | about $0 (free tiers) |
+| Lambda, SQS, EventBridge Scheduler (second location) | $0 (free tiers; about $0.70 at full price) |
 | **Expected now** | **about $5.50** |
 | **From January 2027**, on a t4g.micro | **about $15.25** |
 
@@ -123,8 +141,11 @@ alone), RDS, load balancers and NAT gateways.
 
 - **One server, no high availability.** If it dies, the page is down until
   `terraform apply` builds a new one and the latest backup is restored.
-- **One location.** When a check fails, a route problem between São Paulo and
-  that one site cannot always be ruled out. A second location is planned.
+- **Two places, one city.** Both checkers run in AWS São Paulo. That catches
+  a broken checker, but not a problem in AWS's own São Paulo network; a
+  checker outside AWS would. The collector reaches the queue over the
+  internet, so if the server is down, the Lambda's results wait in the queue
+  (4 days) instead of reaching the page.
 - **The HTTPS self-check runs on the same server**, so it cannot see a network
   problem in front of it.
 - **Solo workflow:** pushes go straight to `main`, so checks run after the
@@ -160,19 +181,22 @@ Deploying to AWS, backups, restores, alarms and shutting down:
 
 ```text
 checker.py, app.py, db.py   checker, status page and database connection
+probe.py                    the check itself, shared by the server and the Lambda
+lambda_handler.py           the second location: checks, then one queue message
+collector.py                saves the Lambda's results from the queue, once
 sites.py                    the one list of monitored services
 templates/                  the page (pt-BR)
 db/                         Postgres image, schema, migrations and least-privilege roles
-deploy/                     Caddy, plus host scripts and systemd timers (backup, health report)
+deploy/                     Caddy, the Lambda package build, host scripts and timers
 infra/bootstrap/            Terraform state bucket and free account guardrails
-infra/main/                 network, server, IAM, secrets, deploys, backups, alarms
+infra/main/                 network, server, IAM, secrets, deploys, backups, alarms,
+                            second location, budget brake
 .github/                    CI/CD workflow and Dependabot
 docs/                       runbook, decisions, postmortems, the architecture diagram
 ```
 
 ## Next
 
-Grafana dashboards, checks from a second location, and email alerts for
-people who sign up for a service. A Kubernetes version (k3s, Argo CD,
+Grafana dashboards, and email alerts for people who sign up for a service. A Kubernetes version (k3s, Argo CD,
 automatic rollback) is a separate project. This app does not need Kubernetes,
 and that project says so.
