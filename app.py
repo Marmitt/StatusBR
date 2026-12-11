@@ -9,8 +9,9 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 
-from checker import INTERVAL_SECONDS, TIMEOUT_SECONDS
+from checker import INTERVAL_SECONDS
 from db import connect
+from probe import TIMEOUT_SECONDS
 from sites import NAMES, SITES
 
 load_dotenv()

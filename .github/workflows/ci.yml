@@ -100,7 +100,11 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Known vulnerabilities in Python packages (pip-audit)
-        run: pip-audit -r requirements.txt
+        # Two runs: the Lambda file is hash-pinned, the server's is not, and
+        # pip-audit needs one or the other within a single run.
+        run: |
+          pip-audit -r requirements.txt
+          pip-audit -r requirements-lambda.txt
 
       - name: Secrets in tracked files (detect-secrets)
         # .secrets.baseline lists reviewed false positives (lock-file hashes,

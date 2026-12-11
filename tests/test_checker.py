@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 import checker
+import probe
 
 
 class FakeResponse:
@@ -27,7 +28,7 @@ def fake_get(status_code=None, error=None, headers=None):
 )
 def test_ok_means_status_below_400(monkeypatch, status, expected_ok):
     monkeypatch.setattr(httpx, "get", fake_get(status))
-    result = checker.check("https://example.test")
+    result = probe.check("https://example.test")
     assert result["ok"] is expected_ok
     assert result["status_code"] == status
     assert result["error"] is None
@@ -44,7 +45,7 @@ def test_ok_means_status_below_400(monkeypatch, status, expected_ok):
 )
 def test_network_errors_are_recorded_not_raised(monkeypatch, error):
     monkeypatch.setattr(httpx, "get", fake_get(error=error))
-    result = checker.check("https://example.test")
+    result = probe.check("https://example.test")
     assert result["ok"] is False
     assert result["status_code"] is None
     assert type(error).__name__ in result["error"]
@@ -60,8 +61,8 @@ def test_request_uses_timeout_redirects_and_identifies_itself(monkeypatch):
         return FakeResponse(200)
 
     monkeypatch.setattr(httpx, "get", get)
-    checker.check("https://example.test")
-    assert seen["timeout"] == checker.TIMEOUT_SECONDS
+    probe.check("https://example.test")
+    assert seen["timeout"] == probe.TIMEOUT_SECONDS
     assert seen["follow_redirects"] is True
     assert "StatusBR" in seen["headers"]["User-Agent"]
 
@@ -90,7 +91,7 @@ def test_wait_after_restart():
 )
 def test_the_answering_data_center_is_saved(monkeypatch, headers, edge):
     monkeypatch.setattr(httpx, "get", fake_get(520, headers=headers))
-    assert checker.check("https://example.test")["edge"] == edge
+    assert probe.check("https://example.test")["edge"] == edge
 
 
 @pytest.mark.parametrize(
@@ -103,8 +104,8 @@ def test_the_answering_data_center_is_saved(monkeypatch, headers, edge):
     ],
 )
 def test_odd_header_values_from_a_site_are_not_kept(value):
-    assert checker.edge_of(httpx.Headers({"cf-ray": value})) is None
-    assert checker.edge_of(httpx.Headers({"x-amz-cf-pop": value})) is None
+    assert probe.edge_of(httpx.Headers({"cf-ray": value})) is None
+    assert probe.edge_of(httpx.Headers({"x-amz-cf-pop": value})) is None
 
 
 @pytest.mark.parametrize("value", ["", "EC2", "ec2 sa", "a" * 41, "ec2;drop"])
