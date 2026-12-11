@@ -13,7 +13,7 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py db.py sites.py checker.py probe.py ./
+COPY app.py db.py sites.py checker.py probe.py collector.py ./
 COPY templates ./templates
 
 # Do not run as root inside the container.

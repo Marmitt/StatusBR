@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 
 import app as webapp
 import checker
+import collector
 
 URL = "https://teste-integracao.invalid"
 
@@ -153,3 +154,24 @@ def test_rows_from_before_locations_stay_unlabelled(conn):
 def test_a_long_data_center_value_is_refused(conn):
     with pytest.raises(psycopg.errors.CheckViolation):
         conn.execute(checker.INSERT, check_row(edge="X" * 41))
+
+
+def test_the_same_round_saved_twice_is_one_row(checker_conn):
+    """SQS may deliver a message twice; the second save must change nothing.
+
+    As the checker role, which may only INSERT: ON CONFLICT DO NOTHING needs
+    no other right (DO UPDATE would).
+    """
+    row = check_row(location="lambda-sa-east-1")
+    checker_conn.execute(collector.INSERT_ONCE, row)
+    checker_conn.execute(collector.INSERT_ONCE, row)
+    checker_conn.execute(collector.INSERT_ONCE, row | {"location": "ec2-sa-east-1"})
+    # The checker role cannot SELECT, so count through the insert's own result.
+    again = checker_conn.execute(collector.INSERT_ONCE, row)
+    assert again.rowcount == 0
+
+
+def test_old_unlabelled_rows_never_clash(conn):
+    """NULLs are never equal in a unique index, so history cannot block it."""
+    conn.execute(checker.INSERT, check_row(location=None))
+    conn.execute(checker.INSERT, check_row(location=None))
