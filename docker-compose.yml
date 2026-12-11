@@ -56,6 +56,7 @@ services:
     cpus: 0.5
     pids_limit: 20
     image: statusbr-db:latest # has psql; built by the db service
+    pull_policy: never # a local image only: never look for it on Docker Hub
     entrypoint: ["sh", "/docker-entrypoint-initdb.d/03-migrations.sh"]
     restart: "no"
     depends_on:
