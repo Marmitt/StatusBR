@@ -105,3 +105,26 @@ def test_the_answering_data_center_is_saved(monkeypatch, headers, edge):
 def test_odd_header_values_from_a_site_are_not_kept(value):
     assert checker.edge_of(httpx.Headers({"cf-ray": value})) is None
     assert checker.edge_of(httpx.Headers({"x-amz-cf-pop": value})) is None
+
+
+@pytest.mark.parametrize("value", ["", "EC2", "ec2 sa", "a" * 41, "ec2;drop"])
+def test_the_checker_refuses_to_start_without_a_valid_location(monkeypatch, value):
+    monkeypatch.setenv("CHECK_LOCATION", value)
+    with pytest.raises(SystemExit):
+        checker.location_from_env()
+
+
+def test_the_checker_refuses_to_start_when_location_is_missing(monkeypatch):
+    monkeypatch.delenv("CHECK_LOCATION", raising=False)
+    with pytest.raises(SystemExit):
+        checker.location_from_env()
+
+
+def test_every_saved_result_says_where_it_ran(monkeypatch):
+    monkeypatch.setenv("CHECK_LOCATION", "ec2-sa-east-1")
+    monkeypatch.setattr(httpx, "get", fake_get(200))
+    saved = []
+    monkeypatch.setattr(checker, "save", saved.extend)
+    checker.run_once(checker.location_from_env())
+    assert saved
+    assert {r["location"] for r in saved} == {"ec2-sa-east-1"}

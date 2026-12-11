@@ -124,6 +124,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       CHECKER_USER: ${CHECKER_USER}
       CHECKER_PASSWORD: ${CHECKER_PASSWORD}
+      # Saved with every result. The server's value is in docker-compose.prod.yml.
+      CHECK_LOCATION: laptop
     # No ports: nothing connects to the checker.
     read_only: true
     cap_drop: [ALL]

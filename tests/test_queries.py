@@ -127,13 +127,27 @@ def check_row(**extra):
         "ms": 70,
         "error": None,
         "edge": "Cloudflare GRU",
+        "location": "ec2-sa-east-1",
     } | extra
 
 
-def test_migrations_ran_and_the_checker_can_save_the_data_center(checker_conn):
-    # The exact statement the checker uses, as the checker: proves the column
-    # exists (migration applied) and that its INSERT-only grant covers it.
+def test_migrations_ran_and_the_checker_can_save_data_center_and_location(
+    checker_conn,
+):
+    # The exact statement the checker uses, as the checker: proves the columns
+    # exist (migrations applied) and that its INSERT-only grant covers them.
     checker_conn.execute(checker.INSERT, check_row())
+
+
+@pytest.mark.parametrize("location", ["EC2", "a" * 41, "ec2; DROP TABLE checks"])
+def test_an_odd_location_is_refused(conn, location):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute(checker.INSERT, check_row(location=location))
+
+
+def test_rows_from_before_locations_stay_unlabelled(conn):
+    """NULL means "not recorded": the first rows came from the laptop."""
+    conn.execute(checker.INSERT, check_row(location=None))
 
 
 def test_a_long_data_center_value_is_refused(conn):

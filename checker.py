@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 import signal
 import threading
@@ -33,10 +34,28 @@ EDGE_HEADERS = (
 )
 
 INSERT = """
-    INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error, edge)
+    INSERT INTO checks (url, checked_at, ok, status_code, response_ms, error, edge,
+                        location)
     VALUES (%(url)s, %(checked_at)s, %(ok)s, %(status_code)s, %(ms)s, %(error)s,
-            %(edge)s)
+            %(edge)s, %(location)s)
 """
+
+# Where this checker runs, saved with every result: with two checkers, a site
+# that fails from one place only points at that place, not at the site.
+# Short lowercase codes, the same rule as the database's CHECK.
+LOCATION_PATTERN = re.compile(r"^[a-z0-9-]{1,40}$")
+
+
+def location_from_env():
+    """CHECK_LOCATION, e.g. 'ec2-sa-east-1'. Refuses to start without it.
+
+    A checker that does not know where it runs would save results nobody can
+    place, so it stops here instead of guessing.
+    """
+    value = os.environ.get("CHECK_LOCATION", "")
+    if not LOCATION_PATTERN.match(value):
+        raise SystemExit(f"CHECK_LOCATION must match {LOCATION_PATTERN.pattern}")
+    return value
 
 
 def edge_of(headers):
@@ -84,8 +103,8 @@ def save(results):
         conn.cursor().executemany(INSERT, results)
 
 
-def run_once():
-    results = [check(site["url"]) for site in SITES]
+def run_once(location):
+    results = [check(site["url"]) | {"location": location} for site in SITES]
     save(results)
     down = [r["url"] for r in results if not r["ok"]]
     log.info(
@@ -113,7 +132,7 @@ def last_check_time():
         return conn.execute("SELECT max(checked_at) FROM checks").fetchone()[0]
 
 
-def loop():
+def loop(location):
     stop = threading.Event()
     # `docker compose stop` sends SIGTERM: finish quickly instead of being killed.
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -125,7 +144,7 @@ def loop():
     while not stop.wait(wait):
         started = time.monotonic()
         try:
-            run_once()
+            run_once(location)
         except Exception:
             # A database hiccup must not stop the monitor.
             log.exception("run failed, will try again next interval")
@@ -143,7 +162,8 @@ if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
+    location = location_from_env()
     if "--loop" in sys.argv:
-        loop()
+        loop(location)
     else:
-        run_once()
+        run_once(location)

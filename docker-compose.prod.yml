@@ -2,6 +2,11 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 # Adds Caddy in front of the web app for HTTPS (free Let's Encrypt certificate).
 services:
+  checker:
+    environment:
+      # Overrides "laptop" from docker-compose.yml (Compose merges the keys).
+      CHECK_LOCATION: ec2-sa-east-1
+
   caddy:
     build:
       context: ./deploy
