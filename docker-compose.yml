@@ -10,8 +10,12 @@ x-logging: &logging
 services:
   db:
     logging: *logging
-    # Limits stop one runaway container from starving the others.
-    mem_limit: 512m
+    # Limits stop one runaway container from starving the others. All of them
+    # together (640 MiB) fit the t4g.micro's 1 GiB with room for the system;
+    # each is about 2-3x the peak measured over 3 weeks on the server (31 Dec
+    # 2026: db 77, web 67, collector 49, checker 42, caddy 18 MiB). The db gets
+    # the most room: Postgres's 128 MB of shared buffers fill up as data grows.
+    mem_limit: 256m
     cpus: 1.0
     pids_limit: 200
     build:
@@ -76,7 +80,7 @@ services:
 
   web:
     logging: *logging
-    mem_limit: 256m
+    mem_limit: 128m
     cpus: 0.5
     pids_limit: 100
     healthcheck:
@@ -107,7 +111,7 @@ services:
 
   checker:
     logging: *logging
-    mem_limit: 256m
+    mem_limit: 96m
     cpus: 0.5
     pids_limit: 100
     build: .

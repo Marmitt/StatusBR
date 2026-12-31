@@ -13,8 +13,10 @@ variable "availability_zone" {
 
 variable "instance_type" {
   type = string
-  # t4g.small is on a free trial until 31 Dec 2026. Switch to t4g.micro before then.
-  default = "t4g.small"
+  # t4g.small was free until 31 Dec 2026. t4g.micro (1 GiB) is enough: measured
+  # 31 Dec, the server averaged 2% CPU over 14 days (baseline 10%) and needs
+  # about 470 MiB of memory that cannot be freed (docs/runbook.md).
+  default = "t4g.micro"
 }
 
 variable "root_volume_gb" {
