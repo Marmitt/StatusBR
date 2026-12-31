@@ -256,3 +256,15 @@ Restarting is a human decision, after reading the bill. Free (the first 62
 action-enabled budget-days a month cost nothing). A normal month is about
 $17.50, so it should never fire; the main risk it covers is a forgotten
 change, such as staying on t4g.small after its free trial.
+
+### 25. t4g.micro after the free trial, chosen from measurements
+
+The t4g.small (2 GiB) was free until 31 Dec 2026 and would cost $19.56/month
+after; the t4g.micro (1 GiB) costs $9.78. Measured before switching: 2.0%
+average CPU over 14 days, against the micro's 10% baseline; container peaks
+adding up to 253 MiB; about 470 MiB of memory in use that the kernel cannot
+free, out of the micro's 904 MiB; a 1 GB swap file as a safety net. The
+container limits were lowered to 640 MiB in total first, so a runaway
+container hits its own limit before the server runs out. Trade-off: less room
+for growth and for memory spikes; if swap use climbs or the CPU credits run
+down, going back is one variable and under a minute of downtime.

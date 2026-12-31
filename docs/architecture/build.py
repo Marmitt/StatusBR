@@ -113,7 +113,7 @@ group(
     345,
     445,
     "EC2-instance-contents_32",
-    "EC2 t4g.small, Docker Compose",
+    "EC2 t4g.micro, Docker Compose",
     "#ED7100",
     fill="#FFFFFF",
 )

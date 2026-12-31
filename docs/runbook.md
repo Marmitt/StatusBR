@@ -289,8 +289,8 @@ the first numbers arrive (about 10 minutes): no numbers is treated as down.
 - The Cost Explorer **API** costs $0.01 per request, so check costs in the console.
 - Budget `monthly-limit` emails at 25% and 100% of $20, and when the forecast
   passes $20. Cost Anomaly Detection emails for anything over $5.
-- Prices and totals: about $5.50/month until 31 Dec 2026 while t4g.small is on
-  the free trial, about $15/month on t4g.micro after that.
+- Prices and totals: about $15.25/month before tax on t4g.micro ($0.0134/hour,
+  since 31 Dec 2026), plus the public IPv4 address and the disk.
 - **Emergency brake** (`infra/main/budget_brake.tf`): at 95% of the budget
   ($19 actual), AWS Budgets stops the server by itself and emails. AWS has no
   hard cap; this is the closest thing. It reacts hours late (billing data
@@ -305,16 +305,32 @@ the first numbers arrive (about 10 minutes): no numbers is treated as down.
   The containers come back by themselves (restart policy); the collector's
   credentials timer runs 10 s after boot. The action re-arms next month.
 
-## Before 31 Dec 2026: move to t4g.micro
+## Change the instance type
 
-1. Lower container memory limits so they fit 1 GiB (db, web, checker,
-   collector, caddy). The image grew from 342 to 400 MB with boto3 (disk, not
-   memory); check `docker stats` for the collector's real use first.
-2. Set `instance_type = "t4g.micro"` and run `terraform plan`. It must say
-   **update in-place**, not replace. Then `terraform apply`.
-3. A change of type stops and starts the server: a few minutes of downtime,
-   which the page will show as a gap. The Elastic IP keeps the address and the
-   certificate the same.
+Done once, on 31 Dec 2026: t4g.small (2 GiB) to t4g.micro (1 GiB) when the
+free trial ended. To do it again, for either direction:
+
+1. Measure first. Memory: `docker stats --no-stream`, and each container's
+   peak since it started in
+   `/sys/fs/cgroup/system.slice/docker-<id>.scope/memory.peak`; the whole
+   server in `/proc/meminfo` (AnonPages + SUnreclaim is what cannot be freed;
+   `free` also counts caches the kernel gives back). CPU: the 14-day average of
+   `CPUUtilization` against the new type's baseline (t4g.micro 10%, t4g.small
+   20%; with `standard` credits a busier server gets slowed down).
+   Measured on 31 Dec: peaks db 77, web 67, collector 49, checker 42, caddy
+   18 MiB; about 470 MiB that cannot be freed; 2.0% CPU.
+2. Fit the container memory limits to the new size (in the Compose files) and
+   deploy them first, while the bigger server is still running.
+3. Take a fresh backup: `sudo systemctl start statusbr-backup.service`.
+4. Change `instance_type` in `infra/main/variables.tf`, run `terraform plan`.
+   It must say **update in-place** (1 to change), never replace. Then
+   `terraform apply`.
+5. The server stops and starts: under a minute of downtime on 31 Dec. The
+   Elastic IP keeps the address and the certificate; the containers and timers
+   come back by themselves; the Lambda keeps checking meanwhile, so
+   `statusbr-checker-stalled` did not fire. Expected once after every boot: the
+   collector logs `collect failed, trying again in 30 s`, because its
+   credentials file in `/run` is written 10 s after boot.
 
 ## Stop everything
 

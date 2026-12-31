@@ -63,7 +63,7 @@ AWS Architecture Icons.
 |---|---|---|
 | Checker and page | Python 3.12, httpx, FastAPI, Jinja2 | Small, testable, one language |
 | Database | Postgres 17 in a container | RDS's smallest instance is about $25/month, more than the whole budget |
-| Server | One EC2 t4g.small (ARM), Docker Compose | Cheapest setup that runs everything; ARM is 20% cheaper than x86 |
+| Server | One EC2 t4g.micro (ARM, 1 GiB), Docker Compose | Cheapest setup that runs everything (measured: 2% CPU, about 470 MiB of memory in use); ARM is 20% cheaper than x86 |
 | Second location | Lambda (ARM), EventBridge Scheduler, SQS | About 7 seconds of work every 10 minutes: 1% of Lambda's free tier. A second server would cost $10+/month |
 | HTTPS | Caddy, Let's Encrypt, sslip.io name | Free certificate that renews itself; no domain needed |
 | Infrastructure | Terraform, state in S3 with its native lock | Reproducible; no DynamoDB table needed |
@@ -124,13 +124,12 @@ a few hours late, and the disk and IP keep billing (about $0.20/day).
 
 | | Per month |
 |---|---|
-| t4g.small server (free trial until 31 Dec 2026) | $0 |
+| t4g.micro server ($0.0134/hour; the t4g.small free trial ended on 31 Dec 2026) | $9.78 |
 | Public IPv4 address | $3.65 |
 | 12 GB encrypted disk | $1.82 |
 | S3, CloudWatch, SNS, Systems Manager | about $0 (free tiers) |
 | Lambda, SQS, EventBridge Scheduler (second location) | $0 (free tiers; about $0.70 at full price) |
-| **Expected now** | **about $5.50** |
-| **From January 2027**, on a t4g.micro | **about $15.25** |
+| **Expected per month** | **about $15.25**, before tax |
 
 Prices from the AWS Pricing API for sa-east-1. São Paulo costs about 60%
 more than us-east-1, but checks have to come from Brazil, the way real users
